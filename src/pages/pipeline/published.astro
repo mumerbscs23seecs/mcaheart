@@ -51,7 +51,7 @@ const journalHref = (p: any) => journalSiteHref(p.current_journal, portal.get(p.
             <th class="cv-classic cv-hide-sm" style="width:190px">Journal</th>
             <th class="cv-stacked cv-hide-sm" style="width:230px">Lead &amp; journal</th>
             <th style="width:270px">Status</th>
-            <th class="x" style="width:120px">Actions</th>
+            <th class="x" style="width:150px">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -80,6 +80,7 @@ const journalHref = (p: any) => journalSiteHref(p.current_journal, portal.get(p.
                 <td class="x">
                   <CalmActions actions={[
                     ...(journal ? [{ icon: 'journal', label: 'Open journal site', href: journal, external: true }] : []),
+                    { icon: 'edit', label: 'Edit paper', href: `/pipeline/projects/${p.id}/edit` },
                     { icon: 'email', label: 'Email', href: `/pipeline/projects/${p.id}/email?from=/pipeline/published` },
                     { icon: 'progress', label: 'Check progress', href: `/pipeline/projects/${p.id}` },
                   ]} />

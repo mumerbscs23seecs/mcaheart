@@ -8,7 +8,7 @@ import { resolveRequest, deleteRequest } from '../../lib/requests';
 import { SKILL_SHORT as SHORT } from '../../lib/skills';
 import { currentUser, audit, listAudit } from '../../lib/auth';
 import { supabaseAdmin } from '../../lib/supabase';
-import { listAuthUsers, ensureAuthUser, resetToDefaultPassword, sendResetLink, hasRealEmail, DEFAULT_PASSWORD } from '../../lib/accounts';
+import { listAuthUsers, ensureAuthUser, resetToDefaultPassword, sendResetLink, hasRealEmail, ensureStartingLogin, DEFAULT_PASSWORD } from '../../lib/accounts';
 
 /** Admins see the starting password itself, not just its name. */
 const START_PW_VALUE = DEFAULT_PASSWORD || '(not set on the server)';
@@ -50,6 +50,26 @@ if (supabase && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const action = String(form.get('action') ?? '');
   const personId = String(form.get('personId') ?? '');
+
+  // ---- Logins on the starting password for every active member who has none. No emails.
+  if (action === 'setup-logins') {
+    const admin = supabaseAdmin();
+    const [{ data: ppl }, auth] = await Promise.all([
+      admin.from('people').select('id,email,auth_id').eq('active', true),
+      listAuthUsers(),
+    ]);
+    const missing = (ppl ?? []).filter((x: any) => hasRealEmail(x.email) && !(x.auth_id && auth.has(x.auth_id)));
+    let made = 0;
+    const failed: string[] = [];
+    for (const x of missing) {
+      try { if ((await ensureStartingLogin(x.email)) !== 'no-person') made++; }
+      catch { failed.push(x.email); }
+    }
+    audit(me.email, 'set up logins', `${made} member${made === 1 ? '' : 's'}`);
+    flash = failed.length
+      ? { tone: 'error', text: `Set up ${made} login${made === 1 ? '' : 's'}. Could not set up: ${failed.join(', ')}.` }
+      : { tone: 'ok', text: made ? `Set up ${made} login${made === 1 ? '' : 's'} on the ${START_PW}. No emails were sent.` : 'Everyone already has a login.' };
+  }
 
   // ---- Accounts (what used to be Manage > Members).
   if (['add-person', 'reset-link', 'reset-default', 'deactivate', 'activate', 'role'].includes(action)) {
@@ -468,7 +488,7 @@ const peopleChips = [
   { key: 'available', label: 'Unavailable', n: activePeople.filter((x) => !(x.open_to_assignment && x.flag_status === 'none' && (!x.is_mentee || isCurrent(x.id)))).length },
   { key: 'flagged', label: 'Flagged', n: activePeople.filter((x) => x.flag_status !== 'none').length },
   { key: 'admin', label: 'Admins', n: activePeople.filter((x) => kindOf(x) === 'admin').length },
-  { key: 'nologin', label: 'Not signed in yet', n: activePeople.filter((x) => ['starting', 'none'].includes(loginOf(x))).length },
+  { key: 'nologin', label: 'Not logged in yet', n: activePeople.filter((x) => ['starting', 'none'].includes(loginOf(x))).length },
   { key: 'revoked', label: 'Access revoked', n: everyone.filter((x) => !x.active).length },
 ];
 const rolesOn = (pid: string) => openProjects.flatMap((p) => {
@@ -476,6 +496,7 @@ const rolesOn = (pid: string) => openProjects.flatMap((p) => {
   return r.length ? [{ p, roles: r }] : [];
 });
 const auditRows = listAudit().slice(0, 25);
+const noLoginCount = activePeople.filter((x) => loginOf(x) === 'none').length;
 
 const TONE_COLOR: Record<string, string> = { available: '#166534', unavailable: '#5b6472', red_flag: '#b06a0a', blacklisted: '#a12a2a' };
 
@@ -523,6 +544,13 @@ const ratingJson = JSON.stringify(Object.fromEntries(
           <div class="cv-filters pp-chips" data-pp-chips>
             {peopleChips.filter((c, i) => i === 0 || c.n > 0).map((c, i) => <button type="button" class:list={[i === 0 && 'on']} data-pp-f={c.key}>{c.label}<b>{c.n}</b></button>)}
           </div>
+          {noLoginCount > 0 && (
+            <form method="post" class="mt-nologin" onsubmit={`return confirm('Set up a login for ${noLoginCount} member${noLoginCount === 1 ? '' : 's'} on the starting password (${START_PW_VALUE.replace(/'/g, '')})? No emails are sent.')`}>
+              <input type="hidden" name="action" value="setup-logins" />
+              <span><b>{noLoginCount}</b> member{noLoginCount === 1 ? ' has' : 's have'} no login yet and cannot sign in.</span>
+              <button type="submit" class="cv-btn cv-btn--sm">Set up {noLoginCount === 1 ? 'their login' : 'all their logins'}</button>
+            </form>
+          )}
           {everyone.length > 0 && (
             <div class="mt-cols" aria-hidden="true"><span>Name</span><span>Role</span><span>Skills</span><span class="r">Papers</span><span class="r">In the lab</span><span>Status</span></div>
           )}
@@ -554,9 +582,10 @@ const ratingJson = JSON.stringify(Object.fromEntries(
                       {!m.active ? <span class="cv-dot" style="--c:#a12a2a">Access revoked</span>
                       : m.flag_status !== 'none' ? <span class="cv-dot" style={`--c:${TONE_COLOR[badgeTone]}`}>{badgeLabel[0].toUpperCase() + badgeLabel.slice(1)}</span>
                       : m.is_mentee && !isCurrent(m.id) ? <span class="cv-dot" style="--c:#5b6472">{STATUS_LABEL[msById.get(m.id)!.membership_status]}</span>
-                      : login === 'starting' ? <span class="cv-dot" style="--c:#b06a0a">Starting password: {START_PW_VALUE}</span>
-                      : login === 'none' ? <span class="cv-dot" style="--c:#b06a0a">Not signed in yet</span>
+                      : login === 'starting' ? <span class="cv-dot" style="--c:#b06a0a">Starting password</span>
+                      : login === 'none' ? <span class="cv-dot" style="--c:#a12a2a">No login yet</span>
                       : <span class="cv-dot" style={`--c:${TONE_COLOR[badgeTone]}`}>{badgeLabel}</span>}
+                      {m.active && login === 'starting' && m.flag_status === 'none' && (!m.is_mentee || isCurrent(m.id)) && <small class="mt-pw" title="The shared starting password">{START_PW_VALUE}</small>}
                       {m.is_mentee && m.active && msById.get(m.id)?.review_due && isCurrent(m.id) && <small class="mt-warn">Term review due</small>}
                       {m.is_mentee && m.active && msById.get(m.id)?.next_step && <small class="mt-warn">Inactive {msById.get(m.id)!.days_inactive} days</small>}
                     </span>
@@ -1932,6 +1961,8 @@ const ratingJson = JSON.stringify(Object.fromEntries(
   .mnt-icon-btn:hover { border-color: var(--border-strong); color: var(--text-strong); }
 
   .mnt-menu { position: relative; }
+  /* The row with an open menu sits above the rows after it, so they can't paint over the menu. */
+  .mnt-card:has(.mnt-menu[open]) { z-index: 40; }
   .mnt-menu__panel {
     position: absolute; top: calc(100% + 8px); right: 0; z-index: 20;
     width: 260px; padding: 0.6rem;
@@ -2196,7 +2227,10 @@ const ratingJson = JSON.stringify(Object.fromEntries(
   .mt .mnt-cols { gap: 24px; }
   .mt .mnt-cols > div:first-child { border-right-color: var(--cv-line); }
   .mt .pcard { background: var(--cv-bg); border: 1px solid var(--cv-line); border-radius: 10px; box-shadow: none; }
-  .mt .mnt-menu__panel { border-radius: 10px; border: 1px solid var(--cv-line); box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14); }
+  .mt .mnt-menu__panel { border-radius: 10px; border: 1px solid var(--cv-line); background: var(--cv-bg, #fff); box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14); }
+  .mt-pw { font-size: 0.75rem; font-weight: 600; color: #8a5a00; padding-left: 17px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
+  .mt-nologin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--cv-line); border-left: 3px solid #a12a2a; border-radius: 8px; background: var(--cv-bg, #fff); font-size: 0.875rem; }
+  .mt-nologin b { font-weight: 700; }
   @media (max-width: 900px) {
     .mt { --mt-grid: minmax(0, 1fr) 84px 140px 18px; }
     .mt-cols span:nth-child(3), .mt-cols span:nth-child(4), .mt-cols span:nth-child(5), .mt-row .mt-skills, .mt-row .mt-n { display: none; }
