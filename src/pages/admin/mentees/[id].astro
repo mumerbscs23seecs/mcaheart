@@ -41,6 +41,14 @@ const DONE_TEXT: Record<string, string> = {
   note: 'Marked as active. The three-month count starts again from today.',
   restore: 'Membership restored. A new six-month term starts today.',
 };
+const QUIET_TEXT: Record<string, string> = {
+  warning_1: 'First warning recorded. No email was sent.',
+  warning_2: 'Second warning recorded. No email was sent.',
+  explanation: 'Request for an explanation recorded. No email was sent.',
+  removal: 'They have been removed from the lab. No email was sent.',
+  renewal: 'Membership renewed for six months. No email was sent.',
+  departure: 'Membership ended. No email was sent.',
+};
 
 // ---------------------------------------------------------------- membership actions
 let flashErr = '';
@@ -54,7 +62,7 @@ if (Astro.request.method === 'POST') {
     const { ready: msReady, rows } = await loadMemberships(supabase);
     const row = rows.find((r) => r.person_id === id);
     const isEmailStep = (EMAIL_STEPS as string[]).includes(kind);
-    const emailIt = isEmailStep && (kind !== 'renewal' || form.get('email') === '1');
+    const emailIt = isEmailStep && form.get('email') === '1';
 
     if (!msReady || !row) {
       flashErr = 'Membership tracking is not switched on yet. Run add-membership.sql first.';
@@ -94,14 +102,14 @@ if (Astro.request.method === 'POST') {
             ? `The email was sent, but the step could not be saved: ${error.message}`
             : error.message;
         } else {
-          return Astro.redirect(`${here}?done=${encodeURIComponent(kind)}#membership`, 303);
+          return Astro.redirect(`${here}?done=${encodeURIComponent(kind)}${isEmailStep && !emailIt ? '&quiet=1' : ''}#membership`, 303);
         }
       }
     }
   }
 }
 const doneKey = Astro.url.searchParams.get('done') ?? '';
-const flashOk = DONE_TEXT[doneKey] ?? '';
+const flashOk = (Astro.url.searchParams.get('quiet') === '1' ? QUIET_TEXT[doneKey] : DONE_TEXT[doneKey]) ?? '';
 
 const { data: m } = await supabase
   .from('people')
@@ -342,7 +350,6 @@ const nextStart = ms ? nextTermStart(ms) : '';
                     subject={e.subject}
                     body={e.body}
                     sendLabel={STEP_ACTION[st]}
-                    optionalEmail={st === 'renewal'}
                     confirmText={st === 'renewal'
                       ? `Renew ${ms.full_name} for six months?`
                       : `End ${ms.full_name}'s membership and send this email?`}
@@ -387,7 +394,7 @@ const nextStart = ms ? nextTermStart(ms) : '';
                   <details>
                     <summary>
                       <span class="ms__when">{shortDate(l.at)}</span>
-                      <span class="ms__what">{LOG_LABEL[l.kind]}{l.kind === 'renewal' && !l.emailed ? ' (no email)' : ''}</span>
+                      <span class="ms__what">{LOG_LABEL[l.kind]}{(EMAIL_STEPS as string[]).includes(l.kind) && !l.emailed ? ' (no email)' : ''}</span>
                       <span class="ms__who">{l.by_id ? byName.get(l.by_id) ?? '' : ''}</span>
                     </summary>
                     {l.subject && <p class="ms__subj">{l.subject}</p>}

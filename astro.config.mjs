@@ -4,7 +4,7 @@ import sitemap from '@astrojs/sitemap';
 import node from '@astrojs/node';
 
 export default defineConfig({
-  site: 'https://www.mcaheart.com',
+  site: 'https://mcaheart.com',
   // Every page prerenders to static HTML; only routes that opt out with
   // `export const prerender = false` (the contact API) run on demand.
   output: 'static',

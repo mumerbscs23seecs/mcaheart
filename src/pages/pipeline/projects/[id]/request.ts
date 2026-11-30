@@ -1,3 +1,4 @@
+import { site } from '../../../../data/site';
 import type { APIRoute } from 'astro';
 import { isDocLink, DOC_LINK_HINT } from '../../../../lib/doc-links';
 import { deliverRequestSubmitted } from '../../../../lib/pipeline-mailer';
@@ -9,7 +10,7 @@ export const prerender = false;
 const REAL = (e: string | null | undefined) => !!e && !e.endsWith('@import.invalid');
 
 /** Member submits a status-change request for a conference / ongoing project. */
-export const POST: APIRoute = async ({ params, request, locals, redirect, url }) => {
+export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
   const { supabase, person } = locals;
   const projectId = params.id!;
   const back = `/pipeline/projects/${projectId}`;
@@ -55,11 +56,11 @@ export const POST: APIRoute = async ({ params, request, locals, redirect, url })
         requester: person.full_name,
         stageLabel,
         note: note ?? undefined,
-        link: `${url.origin}${back}`,
+        link: `${site.url}${back}`,
       }).catch((e) => ({ ok: false, error: String(e) }));
-      emailNote = sent.ok ? '' : ' (email to coordinators failed)';
+      emailNote = sent.ok ? '' : ' (email to research fellows failed)';
     }
   }
 
-  return to('ok', 'Sent to the coordinator for approval.' + emailNote);
+  return to('ok', 'Sent to the research fellow for approval.' + emailNote);
 };

@@ -32,7 +32,7 @@ export const button = (href: string, label: string) =>
   </table>`;
 
 /** A highlighted note (coordinator / reviewer comments). Escapes `note`. */
-export const noteBlock = (note: string | null | undefined, label = 'Note from the coordinator') =>
+export const noteBlock = (note: string | null | undefined, label = 'Note from the research fellow') =>
   note
     ? `<div style="margin:0 0 24px;padding:16px 18px;background:#f6f6f6;border-left:3px solid ${RED};color:${TEXT};font-family:${FONT};font-size:14px;line-height:1.6;white-space:pre-wrap"><strong>${label}:</strong><br>${esc(note)}</div>`
     : '';

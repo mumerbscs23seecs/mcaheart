@@ -245,7 +245,7 @@ const fmt = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: 'numer
       {data.needsReady ? (
         <>
           <input type="hidden" name="needs_set" value="1" />
-          <p class="ed__hint">Optional. Tick what this paper needs help with, so coordinators can find the right mentees.</p>
+          <p class="ed__hint">Optional. Tick what this paper needs help with, so research fellows can find the right mentees.</p>
           <div class="ed__chips">
             {SKILLS.map((s) => (
               <label class="ed__chip"><input type="checkbox" name="needs" value={s} checked={data.needed.includes(s)} /><span>{s}</span></label>

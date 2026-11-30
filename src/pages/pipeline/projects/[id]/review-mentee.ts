@@ -43,5 +43,5 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
     p_strengths: String(form.get('strengths') ?? '').slice(0, 4000),
     p_improve: String(form.get('improve') ?? '').slice(0, 4000),
   });
-  return error ? to('err', error.message) : to('ok', 'Review saved. Only coordinators and the project leads can see it.');
+  return error ? to('err', error.message) : to('ok', 'Review saved. Only research fellows and the project leads can see it.');
 };

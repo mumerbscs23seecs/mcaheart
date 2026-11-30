@@ -15,7 +15,7 @@ import { wantsCoordinatorEmail } from './coordinator-emails';
 import { deliverPipelineReminder } from './pipeline-mailer';
 
 const REAL = (e: string | null | undefined) => !!e && !e.endsWith('@import.invalid');
-const SITE = (import.meta.env.SITE_URL as string | undefined) ?? 'https://www.mcaheart.com';
+const SITE = (import.meta.env.SITE_URL as string | undefined) ?? 'https://mcaheart.com';
 
 const STEP: Record<number, 'nudge' | 'escalation' | 'final'> = { 1: 'nudge', 2: 'escalation', 3: 'final' };
 

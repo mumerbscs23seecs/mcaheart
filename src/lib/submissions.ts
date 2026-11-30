@@ -76,7 +76,7 @@ function seed() {
       createdAt: now - 40 * DAY,
       activity: [
         { at: now - 2 * DAY, who: 'Varun Victor', note: 'Abstract submitted to ACC portal.' },
-        { at: now - 9 * DAY, who: 'Jawad (Coordinator)', note: 'Coordinator review complete - approved to submit.' },
+        { at: now - 9 * DAY, who: 'Jawad (Research Fellow)', note: 'Research fellow review complete - approved to submit.' },
         { at: now - 20 * DAY, who: 'Varun Victor', note: 'First full draft uploaded to OneDrive.' },
       ],
     },
@@ -158,7 +158,7 @@ function seed() {
       reviewed: false,
       createdAt: now - 60 * DAY,
       activity: [
-        { at: now - 15 * DAY, who: 'Mowaffak Alraiyes', note: 'Manuscript submitted - awaiting coordinator review.' },
+        { at: now - 15 * DAY, who: 'Mowaffak Alraiyes', note: 'Manuscript submitted - awaiting research fellow review.' },
       ],
     },
   ];
@@ -239,7 +239,7 @@ export function setReviewed(id: string, reviewed: boolean, actor: string): boole
   const s = submissions.get(id);
   if (!s) return false;
   s.reviewed = reviewed;
-  const note = reviewed ? 'Coordinator review marked complete.' : 'Coordinator review re-opened.';
+  const note = reviewed ? 'Research fellow review marked complete.' : 'Research fellow review re-opened.';
   s.activity.unshift({ at: Date.now(), who: actor, note });
   s.updatedAt = Date.now();
   audit(actor, reviewed ? 'marked submission reviewed' : 'reopened submission review', s.title);

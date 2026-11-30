@@ -98,7 +98,7 @@ export async function deliverAppointed(opts: {
       ['First author', opts.lead ?? 'To be confirmed'],
       ['Complete by', longDay(opts.due)],
     ]) +
-    p('Please complete your part within <strong>7 to 10 days</strong>. Contact the first author to get started, and keep them updated as you work. If you cannot finish on time, let the first author and the coordinator know as soon as possible.') +
+    p('Please complete your part within <strong>7 to 10 days</strong>. Contact the first author to get started, and keep them updated as you work. If you cannot finish on time, let the first author and the research fellow know as soon as possible.') +
     p('When your part is done, open the paper in the workflow and choose <strong>Mark my part done</strong>. You will be asked whether AI tools were used, for which parts, and whether that work was proofread.') +
     p('Please note that members who do not complete their tasks on time may not be appointed to new tasks.') +
     button(opts.link, 'Open the paper');
@@ -132,7 +132,7 @@ export async function deliverHelpRequested(opts: {
   if (!opts.to.length) return { ok: false, error: 'no recipients' };
   const t = `"${esc(opts.projectTitle)}"`;
   const inner =
-    p('Dear coordinator,') +
+    p('Dear research fellow,') +
     p(`<strong>${esc(opts.requester)}</strong> has asked for help on ${t} (${esc(opts.ref)}).`) +
     dataTable(opts.lines.map((l) => {
       const [k, v] = l.split('\t');

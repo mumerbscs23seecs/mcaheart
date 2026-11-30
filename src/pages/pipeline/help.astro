@@ -5,6 +5,7 @@
  * The coordinators appoint people from Admin > Mentees > Help requests; each
  * person appointed is emailed and has 7-10 days to finish.
  */
+import { site } from '../../data/site';
 import PipelineLayout from '../../layouts/PipelineLayout.astro';
 import { HELP_DEFAULTS, HELP_LABEL, HELP_COLS, roleLabel, notSetUp, deliverHelpRequested, type HelpRequest } from '../../lib/help';
 import { wantsCoordinatorEmail } from '../../lib/coordinator-emails';
@@ -51,7 +52,7 @@ if (Astro.request.method === 'POST') {
     } else {
       const { error } = await supabase.rpc('request_help', { p_project: chosen.id, p_roles: wanted, p_note: noteDraft || null });
       if (error) {
-        errors._form = notSetUp(error) ? 'Requesting help is not switched on yet. Please ask the coordinator.' : error.message;
+        errors._form = notSetUp(error) ? 'Requesting help is not switched on yet. Please ask the research fellow.' : error.message;
       } else {
         const { data: admins } = await supabase.from('people').select('email').eq('role', 'admin').eq('active', true);
         const to = (admins ?? []).map((a: any) => a.email).filter(REAL).filter(wantsCoordinatorEmail);
@@ -62,8 +63,8 @@ if (Astro.request.method === 'POST') {
           ref: chosen.ref,
           lines: wanted.map((w) => `${roleLabel(w.role)}\t${w.spots} ${w.spots === 1 ? 'person' : 'people'}`),
           note: noteDraft || null,
-          link: `${Astro.url.origin}/admin/mentees?view=help`,
-        }).catch((e) => console.error('[help] coordinator email failed:', e));
+          link: `${site.url}/admin/mentees?view=help`,
+        }).catch((e) => console.error('[help] research fellow email failed:', e));
         return Astro.redirect(`/pipeline/help?ok=${encodeURIComponent(`Request sent for ${chosen.ref}. You will be told who joins.`)}`, 303);
       }
     }
@@ -100,7 +101,7 @@ const openPaper = papers.find((p: any) => p.id === openId) ?? null;
   <div class="cv">
     <CalmBar title="Request help" count={papers.length} placeholder="Filter your papers" />
 
-    {!ready && <p class="cv-flash">Requesting help is not switched on yet. Please ask the coordinator.</p>}
+    {!ready && <p class="cv-flash">Requesting help is not switched on yet. Please ask the research fellow.</p>}
 
     {papers.length === 0 ? (
       <p class="cv-empty-box">You are not the first author of an open paper yet.</p>
@@ -180,7 +181,7 @@ const openPaper = papers.find((p: any) => p.id === openId) ?? null;
               </li>
             ))}
           </ul>
-          <label class="cv-field"><span>Note for the coordinator <small>optional</small></span>
+          <label class="cv-field"><span>Note for the research fellow <small>optional</small></span>
             <textarea name="note" rows="2" maxlength="2000" placeholder="What needs doing, and by when">{noteDraft}</textarea>
           </label>
         </div>

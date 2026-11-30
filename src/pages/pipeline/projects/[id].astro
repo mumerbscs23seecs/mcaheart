@@ -346,7 +346,7 @@ const peopleRows2: { label: string; name: string | null }[] = [
       )}
       {teamIds.length === 0 && <p class="pl-muted pl-small">Nobody has been added to help on this paper yet.</p>}
       {teamIds.length > 0 && canReview && (
-        <p class="pl-muted pl-small">Reviews are private: only coordinators and this paper's first author and co-lead see them, never the person reviewed.</p>
+        <p class="pl-muted pl-small">Reviews are private: only research fellows and this paper's first author and co-lead see them, never the person reviewed.</p>
       )}
       <ul class="pd-team__list">
         {teamIds.map((pid) => {
@@ -425,8 +425,9 @@ const peopleRows2: { label: string; name: string | null }[] = [
               </select>
             </label>
           )}
-          <button class="pl-btn" type="submit">Add and notify</button>
-          <p class="pd-add__hint">They and the first author are emailed. They get 7 to 10 days to finish.</p>
+          <button class="pl-btn" type="submit">Add and email</button>
+          <button class="pl-btn pl-btn--ghost" type="submit" name="notify" value="no">Add without email</button>
+          <p class="pd-add__hint">"Add and email" emails them and the first author. They get 7 to 10 days to finish.</p>
         </form>
       )}
     </section>
@@ -436,7 +437,7 @@ const peopleRows2: { label: string; name: string | null }[] = [
     <section class="pd-card pl-actions" id="mentees">
       <h2>Helpers</h2>
       {canReview && (
-        <p class="pl-muted pl-small">Reviews are private: only coordinators and this paper's lead and co-lead see them, never the member.</p>
+        <p class="pl-muted pl-small">Reviews are private: only research fellows and this paper's lead and co-lead see them, never the member.</p>
       )}
       <div class="pl-mentees">
         {(projectMentees ?? []).map((pm: any) => {
@@ -524,14 +525,14 @@ const peopleRows2: { label: string; name: string | null }[] = [
     <div class="pl-flash pl-flash--err">
       <b>Flagged for reassignment.</b> This manuscript sat {p.days_in_stage}+ days with no status change.
       {isAdmin ? (
-        <> The lead and coordinators have been emailed. Reassign the lead, or{' '}
+        <> The lead and research fellows have been emailed. Reassign the lead, or{' '}
           <form method="post" action={`/pipeline/projects/${id}/gate`} style="display:inline">
             <input type="hidden" name="gate" value="clear-reassignment" />
             <button class="pl-link" style="border:0;background:none;cursor:pointer;font:inherit;color:var(--pl-accent)" type="submit">clear the flag</button>
           </form>{' '}if it's back on track.
         </>
       ) : (
-        <> Update the stage today and reply to the coordinator's email if you're still on this.</>
+        <> Update the stage today and reply to the research fellow's email if you're still on this.</>
       )}
     </div>
   )}
@@ -560,6 +561,7 @@ const peopleRows2: { label: string; name: string | null }[] = [
                   <input name="note" placeholder="Reply to the member (optional)" />
                   <button class="pl-btn" name="approve" value="yes" type="submit">Approve</button>
                   <button class="pl-btn pl-btn--danger" name="approve" value="no" type="submit">Decline</button>
+                  <label class="pl-muted pl-small"><input type="checkbox" name="quiet" value="1" /> Don't email the member</label>
                 </form>
               </div>
             ))}
@@ -671,7 +673,7 @@ const peopleRows2: { label: string; name: string | null }[] = [
       )}
       {p.phase === 'journal' && (
         <p class="pl-actrow pl-muted pl-small">
-          This paper is with a journal - the coordinator manages its status. Every change shows in the history below.
+          This paper is with a journal - the research fellow manages its status. Every change shows in the history below.
         </p>
       )}
 
@@ -679,7 +681,7 @@ const peopleRows2: { label: string; name: string | null }[] = [
         <>
           {myPending && (
             <p class="pl-actrow pl-reqcard pl-reqcard--wait">
-              Requested: <b>{STAGE_LABEL(p.phase, myPending.to_stage)}</b> - waiting for the coordinator to approve.
+              Requested: <b>{STAGE_LABEL(p.phase, myPending.to_stage)}</b> - waiting for the research fellow to approve.
               {myPending.note && <span class="pl-muted"> “{myPending.note}”</span>}
             </p>
           )}
@@ -699,7 +701,7 @@ const peopleRows2: { label: string; name: string | null }[] = [
             <button class="pl-btn" type="submit">{myPending ? 'Replace request' : 'Send for approval'}</button>
           </form>
           <p class="pl-actrow pl-muted pl-small" style="border:0;padding-top:0">
-            The coordinator approves updates, so the record only ever shows progress that actually happened.
+            The research fellow approves updates, so the record only ever shows progress that actually happened.
             {p.phase === 'conference' && pendingAttempt && ' Proposing Accepted / Rejected? Attach the conference decision as the reviewed-copy link.'}
           </p>
         </>
@@ -793,7 +795,8 @@ const peopleRows2: { label: string; name: string | null }[] = [
               {skilledAnalysts.length > 0 && <optgroup label={analystGroup}>{skilledAnalysts.map((x: any) => <option value={x.id}>{x.full_name}</option>)}</optgroup>}
               <optgroup label="Everyone">{otherPeople.map((x: any) => <option value={x.id}>{x.full_name}</option>)}</optgroup>
             </select>
-            <button class="pd-btn" type="submit">Save</button>
+            <button class="pd-btn" type="submit" title="Save and email the analyst and the first author">Save</button>
+            <button class="pd-btn pd-btn--ghost" type="submit" name="notify" value="no" title="Save without sending any email">Save, no email</button>
           </form>
           {isAdmin && p.analyst_id && (
             <form method="post" action={`/pipeline/projects/${id}/appoint`} class="pd-analyst__rm" onsubmit="return confirm('Remove the analyst from this paper?')">

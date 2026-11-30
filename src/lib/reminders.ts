@@ -53,7 +53,7 @@ function digestHtml(items: Submission[]): string {
 
   const inner =
     heading(`${items.length} submission${items.length === 1 ? '' : 's'} need${items.length === 1 ? 's' : ''} a nudge`) +
-    p(`These have had no recorded activity in over a week and are still open. Please review them in the ${link('https://www.mcaheart.com/admin', 'admin dashboard')}.`) +
+    p(`These have had no recorded activity in over a week and are still open. Please review them in the ${link('https://mcaheart.com/admin', 'admin dashboard')}.`) +
     `<table role="presentation" style="border-collapse:collapse;width:100%;margin:0 0 4px;font-family:'Open Sans','Segoe UI',Helvetica,Arial,sans-serif">${rows}</table>`;
 
   return emailShell(inner, 'Weekly digest. You will not get another reminder for these items for 7 days.');

@@ -87,7 +87,7 @@ function stageCopy(phase: string | undefined, stage: string | undefined, t: stri
         return {
           subject: 'Temporarily halted',
           body: p(`Please note that work on the paper ${t} has been temporarily halted.`) +
-            p('Kindly pause any further work on this paper until you hear from the coordinator.'),
+            p('Kindly pause any further work on this paper until you hear from the research fellow.'),
         };
       case 'rejected_comments':
         return {
@@ -179,13 +179,13 @@ function stageCopy(phase: string | undefined, stage: string | undefined, t: stri
       return {
         subject: 'Abstract not sent',
         body: p(`Please note that the abstract for the project ${t} was not sent to ${conf}, as it was not completed in time.`) +
-          p('The coordinator will advise you on the next steps, including whether it can be submitted to another conference.'),
+          p('The research fellow will advise you on the next steps, including whether it can be submitted to another conference.'),
       };
     case 'rejected':
       return {
         subject: 'Abstract not accepted',
         body: p(`We regret to inform you that the abstract for the project ${t} was not accepted at ${conf}.`) +
-          p('The coordinator will advise you on the next steps.'),
+          p('The research fellow will advise you on the next steps.'),
       };
   }
 
@@ -206,7 +206,7 @@ export function renderTransitionEmail(opts: TransitionOpts): { subject: string; 
     conference_assigned: {
       subject: `Assigned to ${opts.venue ?? 'a conference'}`,
       body: p(`Please note that the project ${t} has been assigned to <strong>${v ?? 'a conference'}</strong>.`) +
-        p('Kindly begin preparing the abstract and keep the coordinator informed of your progress.'),
+        p('Kindly begin preparing the abstract and keep the research fellow informed of your progress.'),
     },
     abstract_accepted: {
       subject: 'Abstract accepted',
@@ -216,7 +216,7 @@ export function renderTransitionEmail(opts: TransitionOpts): { subject: string; 
     abstract_rejected: {
       subject: 'Abstract not accepted',
       body: p(`We regret to inform you that the abstract for the project ${t} was not accepted at <strong>${v ?? 'the conference'}</strong>.`) +
-        p('The coordinator will advise you on the next steps.'),
+        p('The research fellow will advise you on the next steps.'),
     },
     proceeding_full_text: {
       subject: 'Proceeding to full manuscript',
@@ -225,7 +225,7 @@ export function renderTransitionEmail(opts: TransitionOpts): { subject: string; 
     },
     not_proceeding_full_text: {
       subject: 'Not proceeding to full manuscript',
-      body: p(`Please note that, after review, the coordinator has decided that the project ${t} will not proceed to a full manuscript, and it has been closed.`) +
+      body: p(`Please note that, after review, the research fellow has decided that the project ${t} will not proceed to a full manuscript, and it has been closed.`) +
         p('Thank you for your work on this project.'),
     },
     submitted_to_journal: {
@@ -246,7 +246,7 @@ export function renderTransitionEmail(opts: TransitionOpts): { subject: string; 
     journal_withdrawn: {
       subject: 'Submission withdrawn',
       body: p(`Please note that the submission of the paper ${t} to <strong>${v ?? 'the journal'}</strong> has been withdrawn.`) +
-        p('The coordinator will advise you on the next steps.'),
+        p('The research fellow will advise you on the next steps.'),
     },
     published: {
       subject: 'Published',
@@ -260,7 +260,7 @@ export function renderTransitionEmail(opts: TransitionOpts): { subject: string; 
     request_declined: {
       subject: 'Status request declined',
       body: p(`Please note that your request to update the status of ${t} to <strong>${esc(label)}</strong> has been declined.`) +
-        p('Please see the note below, if any, or contact the coordinator for further details.'),
+        p('Please see the note below, if any, or contact the research fellow for further details.'),
     },
   };
 
@@ -297,7 +297,7 @@ export async function deliverRequestSubmitted(opts: {
   if (!opts.to.length) return { ok: false, error: 'no recipients' };
   const t = `"${esc(opts.projectTitle)}"`;
   const inner =
-    p('Dear coordinator,') +
+    p('Dear research fellow,') +
     p(`<strong>${esc(opts.requester)}</strong> has requested that the status of ${t} be updated to <strong>${esc(opts.stageLabel)}</strong>.`) +
     p('Kindly review the request and approve or decline it at your earliest convenience.') +
     noteBlock(opts.note, `Note from ${esc(opts.requester)}`) +
@@ -335,7 +335,7 @@ export async function deliverPipelineReminder(opts: {
     escalation: {
       subject: `Second reminder: no update in ${opts.daysIdle} days`,
       body:
-        p(`The manuscript ${t} has now had no status update for <strong>${opts.daysIdle} days</strong> and remains at ${s}. The coordinator has been copied on this reminder.`) +
+        p(`The manuscript ${t} has now had no status update for <strong>${opts.daysIdle} days</strong> and remains at ${s}. The research fellow has been copied on this reminder.`) +
         p('If anything is preventing progress, kindly let us know as soon as possible.'),
     },
     final: {

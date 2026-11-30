@@ -50,7 +50,7 @@ if (Astro.request.method === 'POST') {
       await addRequest(payload, null);
       // Saved either way; don't hold the page on SMTP.
       deliverEnquiry(payload).catch((err) => console.error('[member request] email failed (record kept):', err));
-      return Astro.redirect(`/pipeline/requests?ok=${encodeURIComponent('Request sent. The coordinator will reply by email.')}`, 303);
+      return Astro.redirect(`/pipeline/requests?ok=${encodeURIComponent('Request sent. The research fellow will reply by email.')}`, 303);
     } catch (err) {
       errors._form = 'Could not send the request. Please try again shortly.';
       console.error('[member request] could not save:', err);
@@ -213,8 +213,6 @@ const OPTIONS = [
               <legend class="rq-h">Confirm</legend>
               <label class="rq-check"><input type="checkbox" name="deadlineAck" value="yes" checked={v('deadlineAck') === 'yes'} required /><span>{DEADLINE_DECLARATION}</span></label>
               {errors.deadlineAck && <em class="rq-ferr">{errors.deadlineAck}</em>}
-              <label class="rq-check"><input type="checkbox" name="textedCoordinator" value="yes" checked={v('textedCoordinator') === 'yes'} required /><span>I have texted Muhammad Burhan, the coordinator.</span></label>
-              {errors.textedCoordinator && <em class="rq-ferr">{errors.textedCoordinator}</em>}
             </fieldset>
 
             <label class="cv-field rq-note"><span>Anything else <small>optional</small></span>

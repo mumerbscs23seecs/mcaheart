@@ -80,6 +80,29 @@ export async function resetToDefaultPassword(person: { id: string; email: string
   if (error) throw error;
 }
 
+/**
+ * Make sure a member can sign in with the starting password. Someone with a
+ * login already keeps their own password; only people without one get the
+ * starting password.
+ */
+export async function ensureStartingLogin(email: string): Promise<'created' | 'exists' | 'no-person'> {
+  const clean = email.trim().toLowerCase();
+  const admin = supabaseAdmin();
+  const { data: person } = await admin.from('people').select('id,email,auth_id').ilike('email', clean).maybeSingle();
+  if (!person || !hasRealEmail(person.email)) return 'no-person';
+  if (person.auth_id) {
+    const { data } = await admin.auth.admin.getUserById(person.auth_id);
+    if (data?.user) return 'exists';
+  }
+  const unlinked = [...(await listAuthUsers()).values()].some((u) => u.email === clean);
+  if (unlinked) {
+    await ensureAuthUser(person);
+    return 'exists';
+  }
+  await resetToDefaultPassword(person);
+  return 'created';
+}
+
 export async function clearMustChange(authId: string) {
   const { error } = await supabaseAdmin().auth.admin.updateUserById(authId, {
     app_metadata: { must_change_password: false },

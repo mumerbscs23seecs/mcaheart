@@ -67,7 +67,7 @@ if (ready && Astro.request.method === 'POST') {
     <div class="cv-bar"><h1 class="cv-h1">Your profile</h1></div>
     <p class="acct-sub">Used on papers and conference submissions.</p>
 
-    {!ready && <p class="cv-flash cv-flash--err" role="alert">Profile editing isn't switched on yet. A coordinator needs to run add-profiles.sql.</p>}
+    {!ready && <p class="cv-flash cv-flash--err" role="alert">Profile editing isn't switched on yet. A research fellow needs to run add-profiles.sql.</p>}
     {error && <p class="cv-flash cv-flash--err" role="alert">{error}</p>}
     {saved && <p class="cv-flash" role="status">Saved.</p>}
 

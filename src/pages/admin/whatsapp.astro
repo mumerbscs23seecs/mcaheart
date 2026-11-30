@@ -9,6 +9,11 @@ import '../../styles/admin.css';
 import { currentUser } from '../../lib/auth';
 import { listWhatsapp, setWhatsappAdded } from '../../lib/applications';
 import { listIdeaGroups, setIdeaGroupMade } from '../../lib/ideas';
+import { DEFAULT_PASSWORD, ensureStartingLogin } from '../../lib/accounts';
+import { welcomeMessage, WELCOME_SUBJECT } from '../../lib/welcome-message';
+import { renderReplyEmail } from '../../lib/request-replies';
+import { sendEmail } from '../../lib/email';
+import { supabaseAdmin } from '../../lib/supabase';
 
 export const prerender = false;
 
@@ -25,6 +30,36 @@ if (Astro.request.method === 'POST') {
   const ids = form.getAll('id').map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);
   const wantsJson = (Astro.request.headers.get('accept') ?? '').includes('application/json');
   let err: string | null = 'Unknown action.';
+  let done = '';
+
+  // The welcome message: make sure they can sign in, then (for Email) send it.
+  if ((action === 'welcome-login' || action === 'welcome-email') && ids.length === 1) {
+    const { data: app } = await supabaseAdmin().from('applications').select('payload').eq('id', ids[0]).eq('status', 'approved').maybeSingle();
+    const to = String((app as any)?.payload?.email ?? '').trim().toLowerCase();
+    if (!to) err = 'That applicant has no email address.';
+    else {
+      try {
+        const login = await ensureStartingLogin(to);
+        if (login === 'no-person') err = `${to} is not on the member list yet, so they have no login. Add them on the Members page first.`;
+        else if (action === 'welcome-login') { err = null; done = login === 'created' ? 'Their login is ready on the starting password.' : 'They already have a login.'; }
+        else {
+          const body = String(form.get('body') ?? '').trim();
+          if (!body) err = 'The message is empty.';
+          else {
+            const sent = await sendEmail({ to, subject: WELCOME_SUBJECT, html: renderReplyEmail(body, { signature: false }), replyTo: 'researchlab@mcaheart.com' });
+            if (!sent.ok) err = `The email could not be sent (${sent.error ?? 'unknown error'}).`;
+            else if ('id' in sent && sent.id === 'logged-only') err = 'Email sending is not set up on this server, so nothing was sent.';
+            else { err = null; done = `Welcome email sent to ${to}.`; }
+          }
+        }
+      } catch (e) {
+        err = `Their login could not be set up (${e instanceof Error ? e.message : 'unknown error'}).`;
+      }
+    }
+    if (wantsJson) return err ? json({ ok: false, error: err }, 400) : json({ ok: true, message: done });
+    return Astro.redirect(`/admin/whatsapp?${err ? 'err' : 'ok'}=${encodeURIComponent(err ?? done)}`, 303);
+  }
+
   if (action === 'added') err = await setWhatsappAdded(ids, me.name);
   if (action === 'undo') err = await setWhatsappAdded(ids, null);
   if ((action === 'group' || action === 'ungroup') && ids.length === 1) {
@@ -52,6 +87,8 @@ const ago = (t: number | null) => {
 };
 /** Digits for a wa.me link: no spaces or symbols, and no leading 00. */
 const waDigits = (phone: string) => phone.replace(/[^\d]/g, '').replace(/^00/, '');
+const password = DEFAULT_PASSWORD || '(not set on the server)';
+const signer = me.name || 'Muhammad Burhan';
 ---
 
 <AppLayout title="WhatsApp" heading="WhatsApp" user={me} active="whatsapp">
@@ -96,6 +133,8 @@ const waDigits = (phone: string) => phone.replace(/[^\d]/g, '').replace(/^00/, '
                   : <span class="wa__num wa__num--none">No number given</span>}
                 <span class="wa__phone-actions">
                   {r.phone && <button type="button" class="wa__ghost" data-wa-copy={r.phone}>Copy number</button>}
+                  <button type="button" class="wa__ghost" data-wa-copymsg>Copy message</button>
+                  {r.email && <button type="button" class="wa__ghost" data-wa-email>Email</button>}
                   {/^\s*(\+|00)/.test(r.phone) && waDigits(r.phone).length >= 8 && <a class="wa__ghost" href={`https://wa.me/${waDigits(r.phone)}`} target="_blank" rel="noopener">Open chat</a>}
                 </span>
               </div>
@@ -104,6 +143,11 @@ const waDigits = (phone: string) => phone.replace(/[^\d]/g, '').replace(/^00/, '
                 <input type="hidden" name="id" value={r.id} />
                 <button class="btn wa__added" type="submit">Added</button>
               </form>
+              <details class="wa__msg">
+                <summary>Welcome message</summary>
+                <textarea class="wa__msgtext" rows="16" aria-label={`Welcome message for ${r.name}`} data-wa-msg>{welcomeMessage({ name: r.name, email: r.email, password, signer })}</textarea>
+                <p class="wa__msghint">Edit it here if you like. "Copy message" and "Email" use exactly this text. Both also make sure they can log in with the starting password.</p>
+              </details>
             </li>
           ))}
         </ul>
@@ -214,6 +258,32 @@ const waDigits = (phone: string) => phone.replace(/[^\d]/g, '').replace(/^00/, '
     try { await navigator.clipboard.writeText(text); say(done); }
     catch { say('Copying was blocked. Select the number and copy it yourself.'); }
   }
+  async function post(fields: Record<string, string>): Promise<string> {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+    const res = await fetch('/admin/whatsapp', { method: 'POST', body: fd, headers: { accept: 'application/json' } });
+    const out = await res.json().catch(() => ({ ok: false, error: 'Something went wrong. Reload the page and try again.' }));
+    if (!out.ok) throw new Error(out.error || 'Something went wrong.');
+    return out.message ?? '';
+  }
+  const msgOf = (row: HTMLElement) => row.querySelector<HTMLTextAreaElement>('[data-wa-msg]')?.value ?? '';
+  document.querySelectorAll<HTMLButtonElement>('[data-wa-copymsg]').forEach((b) => b.addEventListener('click', async () => {
+    const row = b.closest<HTMLElement>('[data-wa-row]')!;
+    try { await navigator.clipboard.writeText(msgOf(row)); }
+    catch { row.querySelector<HTMLDetailsElement>('.wa__msg')!.open = true; say('Copying was blocked. Select the message and copy it yourself.'); return; }
+    say('Message copied. Checking their login…');
+    try { const m = await post({ action: 'welcome-login', id: row.dataset.id! }); say(`Message copied. ${m}`); }
+    catch (err) { say(`Message copied, but: ${err instanceof Error ? err.message : 'their login could not be checked.'}`); }
+  }));
+  document.querySelectorAll<HTMLButtonElement>('[data-wa-email]').forEach((b) => b.addEventListener('click', async () => {
+    const row = b.closest<HTMLElement>('[data-wa-row]')!;
+    const to = row.querySelector('.wa__email')?.textContent ?? 'them';
+    if (!confirm(`Email this welcome message to ${to}?`)) return;
+    b.disabled = true;
+    try { say(await post({ action: 'welcome-email', id: row.dataset.id!, body: msgOf(row) })); }
+    catch (err) { say(err instanceof Error ? err.message : 'The email could not be sent.'); }
+    finally { b.disabled = false; }
+  }));
   document.querySelectorAll<HTMLButtonElement>('[data-wa-copy]').forEach((b) =>
     b.addEventListener('click', () => copy(b.dataset.waCopy ?? '', `Copied ${b.dataset.waCopy}`)));
   document.querySelector<HTMLButtonElement>('[data-wa-copyall]')?.addEventListener('click', () => {
@@ -295,6 +365,11 @@ const waDigits = (phone: string) => phone.replace(/[^\d]/g, '').replace(/^00/, '
   .wa__ghost { display: inline-flex; align-items: center; padding: 0.35rem 0.7rem; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); font: inherit; font-size: 0.78rem; font-weight: 700; color: var(--text-strong); cursor: pointer; text-decoration: none; }
   .wa__ghost:hover { box-shadow: inset 0 0 0 1px var(--blue); color: var(--blue); }
   .wa__done { margin: 0; }
+  .wa__msg { grid-column: 1 / -1; }
+  .wa__msg summary { cursor: pointer; font-size: 0.84rem; font-weight: 700; color: var(--blue); }
+  .wa__msgtext { display: block; width: 100%; margin-top: 0.5rem; padding: 0.7rem 0.8rem; border: 0; box-shadow: inset 0 0 0 1px var(--border); background: var(--bg); font: inherit; font-size: 0.86rem; line-height: 1.5; color: var(--text-strong); resize: vertical; }
+  .wa__msgtext:focus { outline: 2px solid var(--blue); outline-offset: -2px; }
+  .wa__msghint { margin: 0.35rem 0 0; font-size: 0.78rem; color: var(--text-muted); }
   .wa__added { min-width: 6.5rem; }
   .wa__past { margin-top: 1.6rem; }
   .wa__past summary { cursor: pointer; font-size: 0.9rem; font-weight: 700; color: var(--text-strong); }

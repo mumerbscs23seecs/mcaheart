@@ -80,13 +80,42 @@ export async function addApplication(
   return fromRow(row, false);
 }
 
+/* ------------------------------ six-week hold ------------------------------ */
+// A withheld applicant comes back for a fresh vote six weeks after the hold.
+// Votes cast before the hold stay on record but no longer count.
+
+export const HOLD_DAYS = 42;
+const DAY = 86_400_000;
+const holdCutoff = () => new Date(Date.now() - HOLD_DAYS * DAY).toISOString();
+
+type StatusInfo = { status: ApplicationStatus; reviewedAt: number | null };
+
+export const backFromHold = (a: StatusInfo) =>
+  a.status === 'withheld' && a.reviewedAt !== null && Date.now() - a.reviewedAt >= HOLD_DAYS * DAY;
+
+/** Still waiting for a decision: new, or back from a six-week hold. */
+export const isOpen = (a: StatusInfo) => a.status === 'pending' || backFromHold(a);
+
+/** When a held applicant comes back for another look. */
+export const holdEndsAt = (a: StatusInfo) => (a.status === 'withheld' && a.reviewedAt !== null ? a.reviewedAt + HOLD_DAYS * DAY : null);
+
+async function statusOf(id: string): Promise<StatusInfo | null> {
+  const { data } = await supabaseAdmin().from('applications').select('status,reviewed_at').eq('id', id).maybeSingle();
+  return data ? { status: data.status, reviewedAt: data.reviewed_at ? new Date(data.reviewed_at).getTime() : null } : null;
+}
+
+const notOpenError = (s: StatusInfo) =>
+  s.status === 'withheld'
+    ? `That applicant is on hold until ${new Date(holdEndsAt(s)!).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}.`
+    : `That application was already ${s.status}.`;
+
 export async function listApplications(): Promise<ApplicationRecord[]> {
   const { data, error } = await supabaseAdmin().from('applications').select(LIST_COLUMNS);
   if (error) throw new Error(`Could not load applications: ${error.message}`);
   return (data ?? [])
     .map((r) => fromRow(r, false))
     .sort((a, b) => {
-      if ((a.status === 'pending') !== (b.status === 'pending')) return a.status === 'pending' ? -1 : 1;
+      if (isOpen(a) !== isOpen(b)) return isOpen(a) ? -1 : 1;
       return b.submittedAt - a.submittedAt;
     });
 }
@@ -101,7 +130,7 @@ export async function pendingApplicationCount(): Promise<number> {
   const { count } = await supabaseAdmin()
     .from('applications')
     .select('id', { count: 'exact', head: true })
-    .eq('status', 'pending');
+    .or(`status.eq.pending,and(status.eq.withheld,reviewed_at.lte."${holdCutoff()}")`);
   return count ?? 0;
 }
 
@@ -117,9 +146,9 @@ export async function decideApplication(
   reviewer: string,
   note: string,
 ): Promise<DecisionResult> {
-  const { data: existing } = await supabaseAdmin().from('applications').select('status').eq('id', id).maybeSingle();
+  const existing = await statusOf(id);
   if (!existing) return { ok: false, error: 'Application not found.' };
-  if (existing.status !== 'pending') return { ok: false, error: `That application was already ${existing.status}.` };
+  if (!isOpen(existing)) return { ok: false, error: notOpenError(existing) };
 
   const { data: row, error } = await supabaseAdmin()
     .from('applications')
@@ -170,6 +199,23 @@ export function scoreVotes(votes: VoteSet | undefined): { score: number; decisio
   return { score, decision: score >= 3 ? 'approved' : score === 2 ? 'withheld' : 'declined' };
 }
 
+/** The votes that count now: for an applicant back from hold, only those cast after the hold. */
+export function currentVotes(set: VoteSet | undefined, a: StatusInfo): VoteSet | undefined {
+  if (!set || a.status !== 'withheld') return set;
+  const out: VoteSet = {};
+  for (const r of REVIEWERS) {
+    const v = set[r.key];
+    if (v && a.reviewedAt !== null && v.votedAt > a.reviewedAt) out[r.key] = v;
+  }
+  return out;
+}
+
+/** The current votes for one application, looked up fresh. */
+export async function currentVotesFor(appId: string): Promise<VoteSet | undefined> {
+  const [all, s] = await Promise.all([listVotes(), statusOf(appId)]);
+  return s ? currentVotes(all.get(appId), s) : undefined;
+}
+
 /** Every application's votes, keyed by application id. Throws if the table isn't there yet. */
 export async function listVotes(): Promise<Map<string, VoteSet>> {
   const { data, error } = await supabaseAdmin().from('application_votes').select('application_id,reviewer,vote,note,voted_at');
@@ -190,9 +236,9 @@ export async function castVote(
   note: string,
   email: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  const { data: app } = await supabaseAdmin().from('applications').select('status').eq('id', appId).maybeSingle();
+  const app = await statusOf(appId);
   if (!app) return { ok: false, error: 'Application not found.' };
-  if (app.status !== 'pending') return { ok: false, error: `That application was already ${app.status}.` };
+  if (!isOpen(app)) return { ok: false, error: notOpenError(app) };
   const { error } = await supabaseAdmin()
     .from('application_votes')
     .upsert(

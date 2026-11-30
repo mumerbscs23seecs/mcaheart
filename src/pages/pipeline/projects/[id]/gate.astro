@@ -4,6 +4,7 @@
 // gives it the real nav bar, notification bell, and dark/light toggle for
 // free instead of a hand-rolled orphan page. Nothing is written to the
 // database and no email sends until step=confirm ("Send email & apply").
+import { site } from '../../../../data/site';
 import PipelineLayout from '../../../../layouts/PipelineLayout.astro';
 import { renderTransitionEmail, type TransitionTemplate } from '../../../../lib/pipeline-mailer';
 import { sendEmail } from '../../../../lib/email';
@@ -34,7 +35,7 @@ const gate = String(form.get('gate') ?? '');
 // The one exception: approving or declining a member's request still emails
 // that member automatically. The preview screen below only appears if a form
 // asks for step=preview.
-const step = String(form.get('step') ?? (gate === 'request-decide' ? 'confirm' : 'confirm-no-email'));
+const step = String(form.get('step') ?? (gate === 'request-decide' && form.get('quiet') !== '1' ? 'confirm' : 'confirm-no-email'));
 const ret = String(form.get('return') ?? '');
 const dest = /^\/pipeline\/[\w/-]*(\?[\w=&%-]*)?$/.test(ret) ? ret : back;
 const note = String(form.get('note') ?? '').trim() || undefined;
@@ -205,7 +206,7 @@ const rendered = renderTransitionEmail({
   phase: p0.phase,
   actor: person.full_name,
   note,
-  link: `${Astro.url.origin}${back}`,
+  link: `${site.url}${back}`,
 });
 const subject = subjectOverride || rendered.subject;
 

@@ -115,7 +115,6 @@ export const contactSchema = z
     aiProofread: optText(5),
     aiDeclaration: optText(5),
     deadlineAck: optText(5),
-    textedCoordinator: optText(5),
 
     /** 'member' for requests sent from the portal. */
     source: optText(20),
@@ -223,7 +222,6 @@ export const memberRequestSchema = z.discriminatedUnion('intent', [
     // Only asked when AI is used (the declaration below).
     aiDeclaration: optText(5),
     deadlineAck: z.literal('yes', { errorMap: () => ({ message: 'Please confirm this.' }) }),
-    textedCoordinator: z.literal('yes', { errorMap: () => ({ message: 'Please text Muhammad Burhan first, then tick this.' }) }),
     topicNote: optText(4000),
   }),
 ]).superRefine((d, ctx) => {

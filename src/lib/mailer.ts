@@ -25,7 +25,6 @@ export function topicRows(data: ContactPayload): Array<[string, string]> {
     ...(data.aiPlan && data.aiPlan !== 'none' ? [['AI would help with', data.aiPlanParts || '-'] as [string, string]] : []),
     ...(data.aiPlan && data.aiPlan !== 'none' ? [['Accepted the AI declaration', yes(data.aiDeclaration ?? data.aiProofread)] as [string, string]] : []),
     ['Accepted the deadline declaration', yes(data.deadlineAck)],
-    ['Has texted Muhammad Burhan', yes(data.textedCoordinator)],
     ['Note', data.topicNote || '-'],
   ];
 }

@@ -8,8 +8,9 @@
  * The public /submit-idea form writes here; /admin/ideas reads. Jawad or
  * Burhan adds an initial review, then the other ticks the outcome
  * (approved → creates a pipeline submission; rejected; modifications
- * suggested or further details requested, both stored as withheld). The
- * decision emails the submitter.
+ * suggested or further details requested, both stored as withheld until the
+ * author replies, then approved or rejected). The decision can email the
+ * submitter.
  */
 import { supabaseAdmin } from './supabase';
 import { audit } from './auth';
@@ -161,7 +162,12 @@ export async function decideIdea(
 ): Promise<DecisionResult> {
   const { data: existing } = await supabaseAdmin().from('ideas').select('status').eq('id', id).maybeSingle();
   if (!existing) return { ok: false, error: 'Idea not found.' };
-  if (existing.status !== 'pending') return { ok: false, error: `That idea was already ${existing.status}.` };
+  // A held idea (modifications suggested / details requested) gets its final
+  // answer once the author replies: approve or reject.
+  const followUp = existing.status === 'withheld' && (outcome === 'approved' || outcome === 'rejected');
+  if (existing.status !== 'pending' && !followUp) {
+    return { ok: false, error: existing.status === 'withheld' ? 'A held idea can now only be approved or rejected.' : `That idea was already ${existing.status}.` };
+  }
 
   const status = OUTCOME_STATUS[outcome];
   const fields = { status, reviewed_at: new Date().toISOString(), reviewed_by: reviewer, decision_note: note.trim() || null };

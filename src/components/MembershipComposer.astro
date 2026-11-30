@@ -10,13 +10,13 @@ interface Props {
   subject: string;
   body: string;
   sendLabel: string;
-  /** Renewal can be recorded without emailing. */
+  /** Unused: every step can now be recorded without emailing. */
   optionalEmail?: boolean;
   /** Ask before sending (removal and departure). */
   confirmText: string;
   danger?: boolean;
 }
-const { personId, step, to, subject, body, sendLabel, optionalEmail = false, confirmText, danger = false } = Astro.props;
+const { personId, step, to, subject, body, sendLabel, confirmText, danger = false } = Astro.props;
 const uid = `mc-${step}`;
 ---
 
@@ -40,10 +40,7 @@ const uid = `mc-${step}`;
   </div>
 
   <div class="mc__foot">
-    {optionalEmail && (
-      <label class="mc__opt"><input type="checkbox" name="email" value="1" checked data-mc-email /> Email them</label>
-    )}
-    {!optionalEmail && <input type="hidden" name="email" value="1" />}
+    <label class="mc__opt"><input type="checkbox" name="email" value="1" checked data-mc-email /> Send this email</label>
     <button class:list={['btn', 'mc__send', danger && 'mc__send--danger']} type="submit" data-label={sendLabel}>{sendLabel}</button>
   </div>
 </form>
@@ -81,10 +78,14 @@ const uid = `mc-${step}`;
       subject.required = on;
       body.required = on;
       form.querySelector('.mc__card')?.classList.toggle('is-off', !on);
+      const btn = form.querySelector<HTMLButtonElement>('.mc__send')!;
+      btn.textContent = on ? btn.dataset.label ?? 'Send' : 'Record without email';
     });
 
     form.addEventListener('submit', (e) => {
-      if (!confirm(form.dataset.confirm ?? 'Send this email now?')) { e.preventDefault(); return; }
+      const quiet = emailBox && !emailBox.checked;
+      const ask = quiet ? 'Record this step without sending an email? It still takes effect straight away.' : form.dataset.confirm ?? 'Send this email now?';
+      if (!confirm(ask)) { e.preventDefault(); return; }
       const btn = form.querySelector<HTMLButtonElement>('.mc__send')!;
       setTimeout(() => { btn.disabled = true; btn.textContent = 'Working…'; }, 0);
     });

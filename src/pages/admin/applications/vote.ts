@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { currentUser } from '../../../lib/auth';
-import { castVote, listVotes, reviewerFor, scoreVotes, REVIEWERS, type Vote } from '../../../lib/applications';
+import { castVote, currentVotesFor, reviewerFor, scoreVotes, REVIEWERS, type Vote } from '../../../lib/applications';
 
 export const prerender = false;
 
@@ -22,10 +22,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   if (!['accept', 'withhold', 'reject'].includes(vote)) return json({ ok: false, error: 'Pick Accept, Withhold or Reject.' }, 400);
 
   try {
-    const before = (await listVotes()).get(appId);
+    const before = await currentVotesFor(appId);
     const r = await castVote(appId, reviewer, vote, before?.[reviewer]?.note ?? '', me.email);
     if (!r.ok) return json({ ok: false, error: r.error ?? 'Could not save your vote.' }, 400);
-    const after = (await listVotes()).get(appId);
+    const after = await currentVotesFor(appId);
     const result = scoreVotes(after);
     return json({
       ok: true,

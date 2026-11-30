@@ -108,7 +108,7 @@ function decisionBlocked(reviews: IdeaReview[], ready: boolean): string | null {
  * Used by the single decision form and by "many decisions at once".
  */
 async function applyIdeaDecision(
-  ideaId: string, outcome: IdeaOutcome, conference: string, note: string, cc: string[], bcc: string[],
+  ideaId: string, outcome: IdeaOutcome, conference: string, note: string, cc: string[], bcc: string[], withEmail = true,
 ): Promise<Flash> {
   const decision = OUTCOME_STATUS[outcome];
   const result = await decideIdea(ideaId, outcome, me.name, note);
@@ -181,6 +181,10 @@ async function applyIdeaDecision(
         }
       }
     }
+    const verb = OUTCOME_LABEL[outcome];
+    if (!withEmail) {
+      return { tone: 'ok', text: `${verb}${decision === 'approved' ? pipelineNote : ''}, no email sent.` };
+    }
     let emailed = true;
     let notSetUp = false;
     try {
@@ -196,7 +200,6 @@ async function applyIdeaDecision(
       emailed = false;
       console.error('[ideas] decision email failed:', err);
     }
-    const verb = OUTCOME_LABEL[outcome];
     return notSetUp
       ? { tone: 'error', text: `${verb} and recorded${decision === 'approved' ? pipelineNote : ''}, but no email was sent: email sending isn't set up on this server (it only works on mcaheart.com).` }
       : emailed
@@ -262,11 +265,12 @@ if (Astro.request.method === 'POST') {
   }
 
   if (action === 'confirm' && !flash && outcome) {
-    flash = await applyIdeaDecision(ideaId, outcome, conference, note, emailsFrom(form, 'cc'), emailsFrom(form, 'bcc'));
+    flash = await applyIdeaDecision(ideaId, outcome, conference, note, emailsFrom(form, 'cc'), emailsFrom(form, 'bcc'), form.get('noemail') !== '1');
   }
 
   // --- Many decisions at once: review screen, then send ------------------------
-  if (action === 'batch-preview' || action === 'batch-confirm') {
+  const batchNoEmail = action === 'batch-confirm-no-email';
+  if (action === 'batch-preview' || action === 'batch-confirm' || batchNoEmail) {
     openId = '';
     const ids = [...new Set(form.getAll('ids').map(String))].slice(0, BATCH_MAX);
     const { ready, map } = await loadReviews();
@@ -294,7 +298,7 @@ if (Astro.request.method === 'POST') {
       const bcc = emailsFrom(form, 'bcc');
       batchResults = skipped.map((name) => ({ name, tone: 'error' as const, text: 'Skipped' }));
       for (const it of items) {
-        const r = await applyIdeaDecision(it.id, it.outcome, it.conference, it.note, cc, bcc);
+        const r = await applyIdeaDecision(it.id, it.outcome, it.conference, it.note, cc, bcc, !batchNoEmail);
         batchResults.push({ name: it.title, tone: r.tone, text: r.text });
       }
     }
@@ -399,6 +403,7 @@ const decidedLabel = (i: IdeaRecord) =>
         <div class="bprev__actions">
           <button class="btn btn--ghost" type="submit" name="action" value="batch-preview">Refresh the emails</button>
           <button class="btn" type="submit" name="action" value="batch-confirm" data-bprev-send>{batch.items.length === 1 ? 'Send the email' : `Send all ${batch.items.length} emails`}</button>
+          <button class="btn btn--ghost" type="submit" name="action" value="batch-confirm-no-email" data-bprev-quiet>Decide without emails</button>
           <a class="bprev__cancel" href="/admin/ideas">Cancel</a>
         </div>
       </form>
@@ -416,7 +421,7 @@ const decidedLabel = (i: IdeaRecord) =>
       filters={[
         { key: 'status', label: 'Status', options: [
           { value: 'pending', label: 'Pending' }, { value: 'approved', label: 'Approved' },
-          { value: 'withheld', label: 'Held (modify / details)' }, { value: 'declined', label: 'Rejected' },
+          { value: 'withheld', label: 'Held, waiting for the author' }, { value: 'declined', label: 'Rejected' },
         ] },
         { key: 'type', label: 'Type', options: [{ value: 'database', label: 'Database' }, { value: 'meta', label: 'Meta-analysis' }] },
         { key: 'conf', label: 'Conference', options: [
@@ -449,6 +454,7 @@ const decidedLabel = (i: IdeaRecord) =>
               {reviewsReady && i.status === 'pending' && (
                 <> · <b class="idea__stage">{(reviews.get(i.id) ?? []).length ? 'Reviewed, awaiting final decision' : 'Awaiting decision'}</b></>
               )}
+              {i.status === 'withheld' && <> · <b class="idea__stage">Waiting for the author, then approve or reject</b></>}
             </span>
             {i.status === 'pending' && !decisionBlocked(reviews.get(i.id) ?? [], reviewsReady) && (
               <span class="iq" data-iq data-id={i.id}>
@@ -615,7 +621,11 @@ const decidedLabel = (i: IdeaRecord) =>
                                     <EmailChips name="bcc" label="BCC" initial={[]} listId="copy-roster" recommended={COPY_SUGGESTIONS} />
                                   </div>
                                 </details>
-                                <button class="btn decide__send" type="submit" data-decide-send disabled>Send email</button>
+                                <div class="decide__btns">
+                                  <button class="btn decide__send" type="submit" data-decide-send disabled>Send email</button>
+                                  <button class="btn btn--ghost" type="submit" name="noemail" value="1" data-decide-send disabled
+                                    onclick="return confirm('Record this decision without emailing the author?')">Decide without email</button>
+                                </div>
                               </div>
                               <div class="mailwin">
                                 <div class="mailwin__bar" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -652,6 +662,60 @@ const decidedLabel = (i: IdeaRecord) =>
                             <input type="hidden" name="ideaId" value={i.id} />
                             <button type="submit" class="resend__btn">Resend this email</button>
                             <span class="resend__hint">Sends the same email to {i.leadEmail} again.</span>
+                          </form>
+                        );
+                      })()}
+                      {i.status === 'withheld' && (() => {
+                        const initial = renderIdeaDecisionEmail({ to: i.leadEmail, title: i.title, outcome: 'none' as IdeaOutcome, note: null });
+                        return (
+                          <form method="post" class="panel decide" data-decide data-title={i.title}>
+                            <input type="hidden" name="ideaId" value={i.id} />
+                            <input type="hidden" name="action" value="confirm" />
+                            <div class="decide__controls">
+                              <h3 class="panel__title">Author replied? Approve or reject</h3>
+                              <p class="adm-hint">Once the author has sent the {i.decisionOutcome === 'modify' ? 'revised idea' : 'details'}, make the final decision here.</p>
+                              <div class="opts">
+                                {(['approved', 'rejected'] as IdeaOutcome[]).map((o) => (
+                                  <label class:list={['opt', `opt--${o}`]}>
+                                    <input type="radio" name="outcome" value={o} required />
+                                    <span class="opt__dot" aria-hidden="true"></span>
+                                    <span class="opt__label">{OUTCOME_LABEL[o]}<small>{OUTCOME_HINT[o]}</small></span>
+                                  </label>
+                                ))}
+                              </div>
+                              <label class="field tick__conf">
+                                <span class="field__label">Send to conference</span>
+                                <select name="conference">
+                                  <option value="" selected={!defaultConferenceFor(i)}>Choose…</option>
+                                  <option value={LATER}>No conference for now (decide later)</option>
+                                  {conferenceOptions.map((c) => <option value={c} selected={c === defaultConferenceFor(i)}>{c}</option>)}
+                                </select>
+                              </label>
+                              <label class="field">
+                                <span class="field__label">Explanation</span>
+                                <textarea name="note" rows="3" placeholder="Shown in bold under the boxes in the email."></textarea>
+                              </label>
+                              <details class="copyto">
+                                <summary>CC / BCC</summary>
+                                <div class="copyto__body">
+                                  <EmailChips name="cc" label="CC" initial={[]} listId="copy-roster" recommended={COPY_SUGGESTIONS} />
+                                  <EmailChips name="bcc" label="BCC" initial={[]} listId="copy-roster" recommended={COPY_SUGGESTIONS} />
+                                </div>
+                              </details>
+                              <div class="decide__btns">
+                                <button class="btn decide__send" type="submit" data-decide-send disabled>Send email</button>
+                                <button class="btn btn--ghost" type="submit" name="noemail" value="1" data-decide-send disabled
+                                  onclick="return confirm('Record this decision without emailing the author?')">Decide without email</button>
+                              </div>
+                            </div>
+                            <div class="mailwin">
+                              <div class="mailwin__bar" aria-hidden="true"><i></i><i></i><i></i></div>
+                              <dl class="mailwin__head">
+                                <div><dt>To</dt><dd>{i.leadEmail}</dd></div>
+                                <div><dt>Subject</dt><dd>{initial.subject}</dd></div>
+                              </dl>
+                              <iframe class="mailwin__frame" srcdoc={initial.html} title="Email preview" sandbox="" data-decide-frame></iframe>
+                            </div>
                           </form>
                         );
                       })()}
@@ -740,6 +804,7 @@ const decidedLabel = (i: IdeaRecord) =>
       if (!confirm('Send all of these emails now?')) { e.preventDefault(); return; }
       setTimeout(() => { btn.disabled = true; btn.textContent = 'Sending…'; }, 0);
     }
+    if (btn?.hasAttribute('data-bprev-quiet') && !confirm('Record these decisions without sending any emails?')) e.preventDefault();
   });
 </script>
 
@@ -749,7 +814,7 @@ const decidedLabel = (i: IdeaRecord) =>
   // Live preview: every tick or keystroke re-renders the email beside the form.
   document.querySelectorAll<HTMLFormElement>('[data-decide]').forEach((form) => {
     const frame = form.querySelector<HTMLIFrameElement>('[data-decide-frame]')!;
-    const send = form.querySelector<HTMLButtonElement>('[data-decide-send]')!;
+    const sends = form.querySelectorAll<HTMLButtonElement>('[data-decide-send]');
     const conf = form.querySelector<HTMLSelectElement>('select[name=conference]')!;
     const note = form.querySelector<HTMLTextAreaElement>('textarea[name=note]')!;
     const title = form.dataset.title ?? '';
@@ -757,7 +822,7 @@ const decidedLabel = (i: IdeaRecord) =>
       const outcome = form.querySelector<HTMLInputElement>('input[name=outcome]:checked')?.value as IdeaOutcome | undefined;
       frame.srcdoc = renderIdeaDecisionEmail({ to: '', title, outcome: outcome ?? ('none' as IdeaOutcome), note: note.value }).html;
       conf.required = outcome === 'approved';
-      send.disabled = !outcome;
+      sends.forEach((b) => { b.disabled = !outcome; });
     };
     form.addEventListener('input', update);
     form.addEventListener('change', update);
@@ -967,6 +1032,9 @@ const decidedLabel = (i: IdeaRecord) =>
   .decide__controls { display: grid; gap: 0.9rem; align-content: start; }
   .decide__send { width: 100%; justify-content: center; }
   .decide__send:disabled { opacity: 0.45; cursor: not-allowed; }
+  .decide__btns { display: grid; gap: 0.5rem; }
+  .decide__btns .btn { width: 100%; justify-content: center; }
+  .decide__btns .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
   /* The preview, framed like a mail window. */
   .mailwin { border: 1px solid var(--border-soft); background: var(--surface); position: sticky; top: 130px; }

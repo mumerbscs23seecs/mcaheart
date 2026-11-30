@@ -122,11 +122,12 @@ const ret = '/pipeline/analysis';
             <span>Analyst</span>
             <select name="person" required data-an2-select></select>
           </label>
-          <p class="an2-hint">The new analyst is emailed, and so is the first author.</p>
+          <p class="an2-hint">"Save" emails the new analyst and the first author. "Save, no email" sends nothing.</p>
         </div>
         <div class="cv-dialog__foot an2-foot">
           <button type="submit" class="cv-btn an2-remove" name="action" value="analyst-remove" formnovalidate data-an2-remove>Remove analyst</button>
           <button type="button" class="cv-btn" data-an2-close>Cancel</button>
+          <button type="submit" class="cv-btn" name="action" value="analyst-quiet">Save, no email</button>
           <button type="submit" class="cv-btn cv-btn--pri" name="action" value="analyst">Save</button>
         </div>
       </form>

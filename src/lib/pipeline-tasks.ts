@@ -9,7 +9,7 @@ import type { Person } from './pipeline-auth';
 import { scopeProjects } from './pipeline-scope';
 import { stagesFor } from './lifecycle.mjs';
 import { listIdeas } from './ideas';
-import { listApplications } from './applications';
+import { listApplications, isOpen, backFromHold } from './applications';
 import { roleLabel, longDay, daysLeft } from './help';
 
 export type TaskKind = 'approval' | 'idea' | 'application' | 'stale' | 'overdue' | 'declined' | 'mypart' | 'review' | 'help';
@@ -90,11 +90,11 @@ async function adminTasks(supabase: SupabaseClient): Promise<Task[]> {
 
   // 3. new lab recruitment applications awaiting review
   try {
-    for (const a of (await listApplications()).filter((x) => x.status === 'pending')) {
+    for (const a of (await listApplications()).filter(isOpen)) {
       tasks.push({
         id: 'app-' + a.id,
         kind: 'application',
-        title: `New lab application - ${a.name}`,
+        title: backFromHold(a) ? `Back from hold, vote again - ${a.name}` : `New lab application - ${a.name}`,
         detail: [a.jobStatus, a.expertise].filter(Boolean).join(' · '),
         href: '/admin/applications',
         cta: 'Open applications',
@@ -201,7 +201,7 @@ async function memberTasks(supabase: SupabaseClient, person: Person): Promise<Ta
         id: 'stale-' + p.id,
         kind: 'stale',
         title: `No update in ${p.days_in_stage} days - ${p.ref}`,
-        detail: `Still “${p.stage_label}”. Send the coordinator a status.`,
+        detail: `Still “${p.stage_label}”. Send the research fellow a status.`,
         href: `/pipeline/projects/${p.id}`,
         cta: 'Request update',
         urgent: (p.days_in_stage ?? 0) >= 35,
@@ -238,7 +238,7 @@ async function memberTasks(supabase: SupabaseClient, person: Person): Promise<Ta
         id: 'dec-' + d.id,
         kind: 'declined',
         title: `Request declined - ${ref.get(d.project_id) ?? 'a paper'} → “${labelFor(d.from_phase, d.to_stage)}”`,
-        detail: d.decide_note ? `Coordinator: “${d.decide_note}”` : 'Re-request once there is real progress.',
+        detail: d.decide_note ? `Research fellow: “${d.decide_note}”` : 'Re-request once there is real progress.',
         href: `/pipeline/projects/${d.project_id}`,
         cta: 'Open',
         when: d.decided_at,

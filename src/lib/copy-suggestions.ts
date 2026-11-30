@@ -4,7 +4,8 @@
  * are only one-click suggestions.
  */
 export const COPY_SUGGESTIONS: { email: string; label: string }[] = [
-  { email: 'alraies@hotmail.com', label: 'Dr. Alraies' },
+  { email: 'alraies@hotmail.com', label: 'Dr. Alraies (Hotmail)' },
+  { email: 'chadi.alraies@mcaheart.com', label: 'Dr. Alraies (MCA Heart)' },
   { email: 'jawad.basit@mcaheart.com', label: 'Jawad Basit' },
   { email: 'muhammad.burhan@mcaheart.com', label: 'Muhammad Burhan' },
 ];

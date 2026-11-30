@@ -90,7 +90,9 @@ export function renderApplicationDecisionEmail(
       p(`Thank you for your interest in MCA Heart Research Lab and for completing our application process. Following a review of your application, we are pleased to welcome you as a <strong>Research Collaborator</strong> for an initial period of six months, effective today.`) +
       p(`Led by <strong>Dr. Chadi Alraies</strong>, with support from Research Fellows <strong>Jawad Basit</strong> and <strong>Muhammad Burhan</strong> and our administrative team, the lab brings together more than <strong>300 cardiology researchers</strong> worldwide. It produces over <strong>70 peer-reviewed publications and 150 conference abstracts</strong> annually, with expertise spanning <strong>TriNetX, NIS, NRD, NEDS, and meta-analysis</strong>.`) +
       subhead('Onboarding') +
-      p(`You will shortly be added to the lab's WhatsApp group using the contact number provided in your application. There, you will receive introductory materials, workflow guidance, and information about available opportunities. Once added, please introduce yourself to the team.`) +
+      p(`You will shortly be added to the lab's WhatsApp group using the contact number provided in your application. There, you will receive introductory materials, workflow guidance, and information about available opportunities.`) +
+      subhead('Stay Connected') +
+      p(`We also encourage you to follow MCA Heart Research Lab on ${link(site.youtube, 'YouTube')} and ${link(site.instagram, 'Instagram (@mca_heart_lab)')}. New opportunities, including calls for project contributors and lab announcements, are sometimes shared on these channels first, so following both will help ensure that you do not miss them.`) +
       p(`We encourage you to develop expertise in an area such as literature screening, data extraction, statistical analysis, visualization, scientific writing, or manuscript formatting. Building these skills will help you contribute consistently across projects and strengthen the team's research activities.`) +
       subhead('Weekly Meetings') +
       p(`Our weekly meetings take place every <strong>Sunday at 12:00 noon Eastern Time (US)</strong>. They cover project updates, submissions, and ongoing research activities. Attendance is encouraged but not mandatory, and you will have an opportunity to introduce yourself briefly at an upcoming meeting.`) +
@@ -114,7 +116,7 @@ export function renderApplicationDecisionEmail(
          <strong>Project availability</strong><br>
          Assignment to active projects depends on availability and may involve a waiting period of several weeks. During this time, we encourage you to review the introductory resources, attend meetings, develop relevant research skills, and submit your own research idea.<br><br>
          <strong>Submitting a research idea</strong><br>
-         To propose a research idea, please use our ${link(`${site.url}/submit-idea`, 'research idea submission form')}. A Research Coordinator can help arrange further discussion with Dr. Alraies when appropriate.<br><br>
+         To propose a research idea, please use our ${link(`${site.url}/submit-idea`, 'research idea submission form')}. A Research Fellow can help arrange further discussion with Dr. Alraies when appropriate.<br><br>
          <strong>Letters of recommendation</strong><br>
          Lab membership does not guarantee a letter of recommendation from the Principal Investigator or other faculty collaborators. Requests are considered individually based on the member's demonstrated contributions, performance, reliability, and engagement. Members must be actively participating in the lab when submitting a request.`,
       );

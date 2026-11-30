@@ -1,5 +1,6 @@
+import { site } from '../../../../data/site';
 import type { APIRoute } from 'astro';
-import { emailAppointment, MAIL_NOTE, analysisSkillFor } from '../../../../lib/appoint';
+import { emailAppointment, MAIL_NOTE, analysisSkillFor, wantsEmail } from '../../../../lib/appoint';
 import { supabaseAdmin } from '../../../../lib/supabase';
 import { notSetUp } from '../../../../lib/help';
 
@@ -7,12 +8,12 @@ export const prerender = false;
 
 /**
  * Help on a paper, from its page:
- *   appoint    admin puts someone on the paper in a role (they and the lead are emailed)
+ *   appoint    admin puts someone on the paper in a role (they and the lead are emailed, unless notify=no)
  *   unappoint  admin takes an appointment back
  *   finish     the helper marks their part done, with the AI disclosure
  * The database functions check who is allowed to do each one.
  */
-export const POST: APIRoute = async ({ params, request, locals, redirect, url }) => {
+export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
   const { supabase, person } = locals;
   const projectId = params.id!;
   const form = await request.formData();
@@ -22,7 +23,10 @@ export const POST: APIRoute = async ({ params, request, locals, redirect, url })
     ret.startsWith('/pipeline/analysis')
       ? redirect(`${ret}${ret.includes('?') ? '&' : '?'}${kind}=${encodeURIComponent(msg)}`, 303)
       : redirect(`/pipeline/projects/${projectId}?${kind}=${encodeURIComponent(msg)}${hash}`, 303);
-  const action = String(form.get('action') ?? '');
+  // "Save, no email" on the Analysis list posts analyst-quiet.
+  const rawAction = String(form.get('action') ?? '');
+  const quiet = rawAction === 'analyst-quiet' || !wantsEmail(form);
+  const action = rawAction === 'analyst-quiet' ? 'analyst' : rawAction;
   const SQL_MSG = 'This needs add-help-and-learning.sql. Run it in the Supabase SQL editor first.';
 
   if (action === 'appoint') {
@@ -32,7 +36,7 @@ export const POST: APIRoute = async ({ params, request, locals, redirect, url })
     if (!personId) return back('err', 'Choose who to add.');
     const { error } = await supabase.rpc('appoint', { p_project: projectId, p_person: personId, p_role: role, p_request: requestId });
     if (error) return back('err', notSetUp(error) ? SQL_MSG : error.message);
-    const mail = await emailAppointment(url.origin, projectId, personId);
+    const mail = !quiet ? await emailAppointment(site.url, projectId, personId) : 'skipped';
     return back('ok', 'Added.' + MAIL_NOTE[mail]);
   }
 
@@ -65,7 +69,7 @@ export const POST: APIRoute = async ({ params, request, locals, redirect, url })
     }
     if (error) return back('err', error.message, '');
     if (!personId) return back('ok', 'Analyst removed.', '');
-    const mail = await emailAppointment(url.origin, projectId, personId, analysisSkillFor(proj?.study_type) ?? 'Analysis');
+    const mail = !quiet ? await emailAppointment(site.url, projectId, personId, analysisSkillFor(proj?.study_type) ?? 'Analysis') : 'skipped';
     return back('ok', 'Analyst changed.' + MAIL_NOTE[mail], '');
   }
 

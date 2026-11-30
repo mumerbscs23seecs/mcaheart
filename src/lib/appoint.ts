@@ -7,7 +7,10 @@ import { ASSIGNMENT_COLS, deliverAppointed, deliverHelperAdded, type Assignment 
 
 const REAL = (e: string | null | undefined): e is string => !!e && !e.endsWith('@import.invalid');
 
-export type MailResult = 'sent' | 'logged-only' | 'failed' | 'none';
+export type MailResult = 'sent' | 'logged-only' | 'failed' | 'none' | 'skipped';
+
+/** The admin chose "without email" (notify=no). */
+export const wantsEmail = (form: FormData) => form.get('notify') !== 'no';
 
 /** Emails for the newest appointment of this person on this paper. */
 export async function emailAppointment(origin: string, projectId: string, personId: string, fallbackRole?: string): Promise<MailResult> {
@@ -63,6 +66,7 @@ export const MAIL_NOTE: Record<MailResult, string> = {
   'logged-only': ' No email went out: email sending is not set up on this server.',
   failed: ' The email could not be sent, but they were notified in the workflow.',
   none: '',
+  skipped: ' No email sent.',
 };
 
 /** Which analysis a paper needs, by its database. */

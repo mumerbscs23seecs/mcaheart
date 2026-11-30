@@ -1,4 +1,5 @@
 ---
+import { site } from '../../data/site';
 import AppLayout from '../../layouts/AppLayout.astro';
 import '../../styles/admin.css';
 import '../../styles/calm.css';
@@ -7,13 +8,17 @@ import { resolveRequest, deleteRequest } from '../../lib/requests';
 import { SKILL_SHORT as SHORT } from '../../lib/skills';
 import { currentUser, audit, listAudit } from '../../lib/auth';
 import { supabaseAdmin } from '../../lib/supabase';
-import { listAuthUsers, ensureAuthUser, resetToDefaultPassword, sendResetLink, hasRealEmail } from '../../lib/accounts';
+import { listAuthUsers, ensureAuthUser, resetToDefaultPassword, sendResetLink, hasRealEmail, DEFAULT_PASSWORD } from '../../lib/accounts';
+
+/** Admins see the starting password itself, not just its name. */
+const START_PW_VALUE = DEFAULT_PASSWORD || '(not set on the server)';
+const START_PW = `starting password: ${START_PW_VALUE}`;
 import { getPipelineSession } from '../../lib/pipeline-auth';
 import { listReviews, average, SCORE_FIELDS, fmtReviewDate, type MenteeReview } from '../../lib/mentee-reviews';
 import { SKILLS, SKILL_SHORT, isSkill } from '../../lib/skills';
 import { loadMemberships, dayNumber, shortDate, LOG_LABEL, STATUS_LABEL, type MemberRow } from '../../lib/membership';
 import { HELP_COLS, ASSIGNMENT_COLS, HELP_LABEL, roleLabel, longDay, daysLeft, type HelpRequest, type Assignment } from '../../lib/help';
-import { emailAppointment, MAIL_NOTE } from '../../lib/appoint';
+import { emailAppointment, MAIL_NOTE, wantsEmail } from '../../lib/appoint';
 import { listRequests } from '../../lib/requests';
 import { TOPIC_ROLE_LABEL, AI_PLAN_LABEL } from '../../lib/contact-schema';
 
@@ -58,19 +63,19 @@ if (supabase && Astro.request.method === 'POST') {
         if (error) throw error;
         await resetToDefaultPassword(created);
         audit(me.email, 'added member', email, role);
-        flash = { tone: 'ok', text: `Added ${name}. They sign in with the starting password and then choose their own.` };
+        flash = { tone: 'ok', text: `Added ${name}. They sign in with the ${START_PW}, then choose their own.` };
       } else {
         const { data: target } = await admin.from('people').select('id,full_name,email,auth_id,role,active').eq('id', personId).maybeSingle();
         if (!target) flash = { tone: 'error', text: 'That person was not found.' };
         else if (target.email === me.email && ['deactivate', 'role'].includes(action)) flash = { tone: 'error', text: 'You cannot change your own access or role.' };
         else if (action === 'reset-link') {
-          const res = await sendResetLink(target.email, Astro.url.origin);
+          const res = await sendResetLink(target.email, site.url);
           flash = res.sent ? { tone: 'ok', text: `Reset link emailed to ${target.email}.` } : { tone: 'error', text: res.error ? `Could not send: ${res.error}` : 'No email could be sent to this address.' };
           if (res.sent) audit(me.email, 'sent reset link', target.email);
         } else if (action === 'reset-default') {
           await resetToDefaultPassword(target);
           audit(me.email, 'reset to starting password', target.email);
-          flash = { tone: 'ok', text: `${target.full_name} is back on the starting password and chooses a new one at next sign-in.` };
+          flash = { tone: 'ok', text: `${target.full_name} is back on the ${START_PW}. They choose a new one at next sign-in.` };
         } else if (action === 'deactivate' || action === 'activate') {
           const { error } = await admin.from('people').update({ active: action === 'activate' }).eq('id', target.id);
           if (error) throw error;
@@ -141,7 +146,7 @@ if (supabase && Astro.request.method === 'POST') {
       const { error } = await supabase.rpc('appoint', { p_project: projectId, p_person: personId, p_role: null, p_request: requestId });
       if (error) flash = { tone: 'error', text: error.message };
       else {
-        const mail = await emailAppointment(Astro.url.origin, projectId, personId);
+        const mail = wantsEmail(form) ? await emailAppointment(site.url, projectId, personId) : 'skipped';
         flash = { tone: mail === 'failed' ? 'error' : 'ok', text: 'Appointed.' + MAIL_NOTE[mail] };
       }
     }
@@ -170,7 +175,7 @@ if (supabase && Astro.request.method === 'POST') {
       }
       if (error) flash = { tone: 'error', text: error.message };
       else {
-        const mail = await emailAppointment(Astro.url.origin, projectId, personId);
+        const mail = wantsEmail(form) ? await emailAppointment(site.url, projectId, personId) : 'skipped';
         flash = { tone: mail === 'failed' ? 'error' : 'ok', text: 'Analyst appointed.' + MAIL_NOTE[mail] };
       }
     }
@@ -549,7 +554,7 @@ const ratingJson = JSON.stringify(Object.fromEntries(
                       {!m.active ? <span class="cv-dot" style="--c:#a12a2a">Access revoked</span>
                       : m.flag_status !== 'none' ? <span class="cv-dot" style={`--c:${TONE_COLOR[badgeTone]}`}>{badgeLabel[0].toUpperCase() + badgeLabel.slice(1)}</span>
                       : m.is_mentee && !isCurrent(m.id) ? <span class="cv-dot" style="--c:#5b6472">{STATUS_LABEL[msById.get(m.id)!.membership_status]}</span>
-                      : login === 'starting' ? <span class="cv-dot" style="--c:#b06a0a">Starting password</span>
+                      : login === 'starting' ? <span class="cv-dot" style="--c:#b06a0a">Starting password: {START_PW_VALUE}</span>
                       : login === 'none' ? <span class="cv-dot" style="--c:#b06a0a">Not signed in yet</span>
                       : <span class="cv-dot" style={`--c:${TONE_COLOR[badgeTone]}`}>{badgeLabel}</span>}
                       {m.is_mentee && m.active && msById.get(m.id)?.review_due && isCurrent(m.id) && <small class="mt-warn">Term review due</small>}
@@ -563,7 +568,7 @@ const ratingJson = JSON.stringify(Object.fromEntries(
                       <dl class="pp-facts">
                         <div><dt>Email</dt><dd>{hasRealEmail(m.email) ? m.email : 'None on file'}</dd></div>
                         <div><dt>Last sign-in</dt><dd>{lastSignIn(m) ?? 'Never'}</dd></div>
-                        <div><dt>Password</dt><dd>{login === 'own' ? 'Their own' : login === 'starting' ? 'Starting password' : login === 'none' ? 'No login yet' : '-'}</dd></div>
+                        <div><dt>Password</dt><dd>{login === 'own' ? 'Their own' : login === 'starting' ? `Starting password: ${START_PW_VALUE}` : login === 'none' ? 'No login yet' : '-'}</dd></div>
                       </dl>
                       {m.flag_status !== 'none' && <p class="mnt-value mnt-value--danger">{m.flag_status.replace('_', ' ')}: {m.flag_reason}</p>}
                       <p class="mnt-label">Skills</p>
@@ -774,7 +779,7 @@ const ratingJson = JSON.stringify(Object.fromEntries(
             <div class="cv-dialog__head">
               <div>
                 <h2 class="cv-dialog__title" id="pp-dlg-title">Add a member</h2>
-                <p class="cv-dialog__sub">They sign in with this email and the starting password, then choose their own. Applicants are added when you accept their application.</p>
+                <p class="cv-dialog__sub">They sign in with this email and the {START_PW}, then choose their own. Applicants are added when you accept their application.</p>
               </div>
               <button type="button" class="cv-ib" data-pp-close aria-label="Close"><Fragment set:html={icon('x')} /></button>
             </div>
@@ -841,7 +846,8 @@ const ratingJson = JSON.stringify(Object.fromEntries(
                                 ))}
                               </optgroup>
                             </select>
-                            <button type="submit" class="cv-btn cv-btn--pri cv-btn--sm">Appoint</button>
+                            <button type="submit" class="cv-btn cv-btn--pri cv-btn--sm" title="Appoint and email them and the first author">Appoint</button>
+                            <button type="submit" class="cv-btn cv-btn--sm" name="notify" value="no" title="Appoint without sending any email">No email</button>
                           </form>
                           {sugg.some((x) => x.offered) && <p class="hq-hint">{sugg.filter((x) => x.offered).map((x) => x.m.full_name).join(', ')} offered to help with this.</p>}
                         </td>
@@ -942,7 +948,8 @@ const ratingJson = JSON.stringify(Object.fromEntries(
                                   {boardMentees.filter((m) => !people.some((x) => x.m.id === m.id) && m.id !== p.lead_id).map((m) => <option value={m.id}>{m.full_name}</option>)}
                                 </optgroup>
                               </select>
-                              <button type="submit" class="cv-btn cv-btn--pri cv-btn--sm">Appoint</button>
+                              <button type="submit" class="cv-btn cv-btn--pri cv-btn--sm" title="Appoint and email them and the first author">Appoint</button>
+                              <button type="submit" class="cv-btn cv-btn--sm" name="notify" value="no" title="Appoint without sending any email">No email</button>
                             </form>
                           </li>
                         ))}
@@ -1031,6 +1038,10 @@ const ratingJson = JSON.stringify(Object.fromEntries(
             {SKILLS.map((sk) => (
               <button type="button" class="mb-skill" data-mb-skill={sk} aria-pressed="false">{SKILL_SHORT[sk]}</button>
             ))}
+            <label class="mb__notify">
+              <input type="checkbox" data-mb-notify checked />
+              <span>Email people I put on a project, and the first author</span>
+            </label>
           </div>
 
           <div class="mb__cols">
@@ -1310,6 +1321,7 @@ const ratingJson = JSON.stringify(Object.fromEntries(
       body.set('projectId', projectId);
       body.set('personId', personId);
       body.set('slot', slot);
+      if (action === 'assign' && !document.querySelector<HTMLInputElement>('[data-mb-notify]')?.checked) body.set('notify', 'no');
       // The skill picked at the top is their role on the paper.
       if (slot === 'helper') {
         const r = pendingRole;
@@ -1390,7 +1402,7 @@ const ratingJson = JSON.stringify(Object.fromEntries(
       setTimeout(() => card.classList.remove('is-flash'), 900);
       const what = slot === 'analyst' ? `${name} is now the analyst on ${ref}.` : `Added ${name} to ${ref}.`;
       const asWhat = slot === 'helper' && lastRole ? ` (${lastRole})` : '';
-      say(fromUndo ? `${name} is back on ${ref}.` : `${what.replace(/\.$/, asWhat + '.')} ${lastMail || "They've been notified."}`, fromUndo ? null : () => unassign(card, personId, name, slot, true));
+      say(fromUndo ? `${name} is back on ${ref}.` : `${what.replace(/\.$/, asWhat + '.')} ${lastMail || "They've been notified in the workflow."}`, fromUndo ? null : () => unassign(card, personId, name, slot, true));
     }
 
     async function unassign(card: HTMLElement, personId: string, name: string, slot: Slot = 'helper', fromUndo = false) {
@@ -2216,6 +2228,7 @@ const ratingJson = JSON.stringify(Object.fromEntries(
   .hq-meter i.on { background: var(--cv-accent); }
   .hq-names { margin-top: 4px; font-size: 0.8125rem; }
   .hq-appoint { display: flex; gap: 8px; margin: 0; }
+  .mb__notify { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 0.82rem; color: var(--cv-ink, inherit); cursor: pointer; }
   .hq-appoint select { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--cv-line); border-radius: 8px; background: var(--cv-bg); font: inherit; font-size: 0.875rem; color: var(--cv-ink); }
   .hq-appoint select:focus { outline: none; border-color: var(--cv-accent); box-shadow: 0 0 0 3px var(--cv-tint); }
   .hq-hint { margin: 6px 0 0; font-size: 0.8125rem; color: #1f6b3a; }
