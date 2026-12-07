@@ -90,9 +90,8 @@ const chips = stagesFor('manuscript').map((s: any) => ({
             <th>Submission title</th>
             <th class="cv-classic cv-hide-sm" style="width:130px">Conference</th>
             <th class="cv-classic cv-hide-sm" style="width:115px">Started</th>
-            <th class="cv-classic cv-hide-sm" style="width:130px">Last updated</th>
             <th class="cv-stacked cv-hide-sm" style="width:230px">Conference &amp; dates</th>
-            <th style="width:375px">Status</th>
+            <th style="width:290px">Status</th>
             <th class="x" style={`width:${isAdmin ? 88 : 56}px`}>Actions</th>
           </tr>
         </thead>
@@ -112,10 +111,9 @@ const chips = stagesFor('manuscript').map((s: any) => ({
               </td>
               <td class="cv-classic cv-hide-sm sm">{p.current_conference ?? '-'}</td>
               <td class="cv-classic cv-hide-sm nw sm">{fmtDate(p.created_at)}</td>
-              <td class="cv-classic cv-hide-sm nw sm">{fmtDate(p.stage_changed_at)}</td>
               <td class="cv-stacked cv-hide-sm">
                 <div class="cv-ln">{p.current_conference ?? '-'}</div>
-                <div class="cv-jn">Started {fmtDate(p.created_at)} · Updated {fmtDate(p.stage_changed_at)}</div>
+                <div class="cv-jn">Started {fmtDate(p.created_at)}</div>
               </td>
               <td>
                 <CalmStatus color={stageColor(p.phase, p.stage)}>

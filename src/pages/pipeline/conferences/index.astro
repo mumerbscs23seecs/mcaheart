@@ -376,9 +376,16 @@ if (isAdmin) {
   .cf-num:focus { outline: none; border-color: var(--cv-accent); background: var(--cv-bg); box-shadow: 0 0 0 3px var(--cv-tint); }
   .cf-num:focus::placeholder { opacity: 0.4; }
   @media (max-width: 820px) {
-    .cf-table td.cf-numcell { display: inline-flex !important; align-items: center; gap: 4px; width: auto !important; margin-right: 14px; font-size: 0.8rem; color: var(--text-muted); }
+    .cf-table tbody tr { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: center; gap: 4px 10px; }
+    .cf-table tbody td.t, .cf-table tbody td.sm { grid-column: 1 / -1; }
+    .cf-table tbody td.t { display: flex !important; align-items: baseline; gap: 10px; }
+    .cf-table tbody td.t .cv-sub { margin: 0; }
+    .cf-table tbody td.sm { padding-top: 0 !important; font-size: 0.8rem; color: var(--text-muted); }
+    .cf-table td.cf-numcell { display: grid !important; gap: 2px; width: auto !important; font-size: 0.7rem; font-weight: 600; color: var(--text-muted); text-align: left; }
     .cf-table td.cf-numcell::before { content: attr(data-label); }
-    .cf-num { width: 56px; padding: 4px 6px; border-color: var(--cv-line); text-align: left; }
+    .cf-num { width: 100%; padding: 4px 6px; border-color: var(--cv-line); text-align: left; }
+    .cf-table tbody td:not(.t):not(.sm):not(.cf-numcell):not(.x) { display: none !important; }
+    .cf-table tbody td.x { grid-column: 4; grid-row: 3; align-self: end; }
   }
   .cf-num--accepted { color: #166534; } .cf-num--accepted::placeholder { color: #166534; }
   .cf-num--rejected { color: #a12a2a; } .cf-num--rejected::placeholder { color: #a12a2a; }

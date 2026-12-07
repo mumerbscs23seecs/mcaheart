@@ -191,7 +191,6 @@ const fmtDate = (d: string | null) => {
 const { ready: overridesReady, byId: overrides } = await loadOverrides();
 const ov = overrides.get(id!);
 const s = applyOverrides(score, ov);
-const pending = Math.max(0, (s.submitted ?? 0) - (s.accepted ?? 0) - (s.rejected ?? 0));
 const cap = (x: string | null) => (x ? x[0].toUpperCase() + x.slice(1) : 'Pending');
 
 // Only a paper still sitting in this conference with its abstract undecided
@@ -212,23 +211,19 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
 ---
 
 <PipelineLayout title={conf.name} active="conferences">
-  <div class="cv">
+  <div class="cv cf-page">
   <p class="pl-crumb"><a class="pl-link" href="/pipeline/conferences">← Conferences</a></p>
+  <div class="cf-top">
   <div class="cf-head">
-    <div class="cf-head__main">
-      <h1 class="cv-h1">{conf.name}</h1>
-      <p class="pl-sub cf-deadline">Deadline: {fmtDate(conf.abstract_deadline)}</p>
-    </div>
-
-    <div class="cf-stats">
-      <div class="cf-stats__nums">
-        <div><b>{s.submitted}</b><span>Submitted</span></div>
-        <div><b class="is-ok">{s.accepted}</b><span>Accepted</span></div>
-        <div><b class="is-bad">{s.rejected}</b><span>Rejected</span></div>
-        <div><b>{s.accept_pct != null ? `${s.accept_pct}%` : '-'}</b><span>Acceptance</span></div>
-      </div>
+    <h1 class="cv-h1">{conf.name}</h1>
+    <div class="cf-meta">
+      <span class="cf-meta__dl">Deadline {fmtDate(conf.abstract_deadline)}</span>
+      <span class="cf-pill"><b>{s.submitted}</b> submitted</span>
+      <span class="cf-pill is-ok"><b>{s.accepted}</b> accepted</span>
+      <span class="cf-pill is-bad"><b>{s.rejected}</b> rejected</span>
+      {s.accept_pct != null && <span class="cf-pill"><b>{s.accept_pct}%</b> acceptance</span>}
       <details class="cf-edit">
-        <summary>{s.edited ? 'Edited numbers · Edit' : 'Edit'}</summary>
+        <summary>{s.edited ? 'Edited · change' : 'Edit numbers'}</summary>
         {overridesReady ? (
           <form method="post" class="cf-edit__form">
             <input type="hidden" name="action" value="set-stats" />
@@ -245,30 +240,15 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
           <p class="cf-edit__hint">To edit these numbers, run <code>mca-pipeline/add-conference-stat-overrides.sql</code> in Supabase once.</p>
         )}
       </details>
-      {s.submitted > 0 && (
-        <>
-          <div class="cf-bar" role="img" aria-label={`${s.accepted} accepted, ${s.rejected} rejected, ${pending} pending out of ${s.submitted}`}>
-            <i class="cf-bar__ok" style={`width:${(s.accepted / s.submitted) * 100}%`}></i>
-            <i class="cf-bar__bad" style={`width:${(s.rejected / s.submitted) * 100}%`}></i>
-          </div>
-          <p class="cf-legend">
-            <span class="cf-legend__ok">Accepted {s.accepted}</span>
-            <span class="cf-legend__bad">Rejected {s.rejected}</span>
-            <span class="cf-legend__pending">Pending {pending}</span>
-          </p>
-        </>
-      )}
     </div>
   </div>
 
-
   <CalmBar>
-  <details class="pl-inline-details" style="margin:0">
-    <summary>+ Add a paper manually</summary>
-    <p class="pl-muted" style="padding:10px 0 0; font-size:.85rem">
-      Skips idea submission entirely - creates the project straight into this conference, at "No progress".
-    </p>
-    <form method="post" class="pl-mini pl-mini--col" style="margin-top:10px">
+  <details class="cf-add">
+    <summary>+ Add a paper</summary>
+    <div class="cf-add__panel">
+    <p class="cf-add__hint">Creates the paper straight into this conference, at "No progress".</p>
+    <form method="post" class="pl-mini pl-mini--col">
       <input type="hidden" name="action" value="add-paper" />
       <label class="pl-field">
         <span>Title</span>
@@ -285,9 +265,11 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
       <PeoplePicker name="analyst_id" label="Analyst (optional)" roster={people ?? []} />
       <button class="pl-btn" type="submit">Add paper</button>
     </form>
+    </div>
   </details>
   </CalmBar>
   <CalmFilters items={chips} total={rows.length} />
+  </div>
 
   {rows.length === 0 ? (
     <p class="pl-muted cv-empty">No papers in this conference yet.</p>
@@ -296,11 +278,11 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
       <thead>
         <tr>
           <th><label class="cs-all"><input type="checkbox" data-cs-all aria-label="Tick every paper shown" />Submission title</label></th>
-          <th class="cv-hide-sm" style="width:140px">Type</th>
-          <th class="cv-classic cv-hide-sm" style="width:170px">Lead</th>
-          <th class="cv-classic cv-hide-sm" style="width:170px">Analyst</th>
+          <th class="cv-hide-sm" style="width:110px">Type</th>
+          <th class="cv-classic cv-hide-sm" style="width:150px">Lead</th>
+          <th class="cv-classic cv-hide-sm" style="width:150px">Analyst</th>
           <th class="cv-stacked cv-hide-sm" style="width:220px">Lead &amp; analyst</th>
-          <th style="width:270px">Status</th>
+          <th style="width:220px">Status</th>
           <th class="x" style="width:88px">Actions</th>
         </tr>
       </thead>
@@ -396,16 +378,20 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
 </PipelineLayout>
 
 <style is:global>
-  /* Header: name on the left, the scorecard and a split bar on the right. */
-  .cf-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 20px 40px; margin-bottom: 18px; }
-  .cf-head__main { min-width: 0; }
-  .cf-stats { flex: 0 1 420px; }
-  /* A quiet grey "Edit" for hand-entered numbers. */
-  .cf-edit { margin-top: 10px; }
-  .cf-edit > summary { display: inline-block; list-style: none; cursor: pointer; font-size: 0.8rem; color: var(--text-muted); opacity: 0.75; }
+  /* Header: the name, then one small line - deadline, numbers, Edit numbers. */
+  .cf-head { margin-bottom: 14px; }
+  .cf-head .cv-h1 { margin: 0; font-size: 1.75rem; }
+  .cf-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 0.82rem; color: var(--text-muted); }
+  .cf-meta__dl { margin-right: 4px; }
+  .cf-pill { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 9px; border-radius: 999px; background: var(--cv-soft, #f5f7fa); color: var(--cv-ink); white-space: nowrap; }
+  .cf-pill b { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .cf-pill.is-ok b { color: var(--pl-good, #166534); }
+  .cf-pill.is-bad b { color: #a12a2a; }
+  .cf-edit { display: contents; }
+  .cf-edit > summary { list-style: none; cursor: pointer; font-size: 0.8rem; color: var(--text-muted); text-decoration: underline; text-underline-offset: 3px; }
   .cf-edit > summary::-webkit-details-marker { display: none; }
-  .cf-edit > summary:hover { opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
-  .cf-edit__form { margin-top: 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .cf-edit > summary:hover { color: var(--cv-accent, #1f4e79); }
+  .cf-edit__form { flex-basis: 100%; margin-top: 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 120px)); gap: 10px; }
   .cf-edit__form label { display: grid; gap: 4px; font-size: 0.8rem; font-weight: 600; color: var(--text-muted); }
   .cf-edit__form input { width: 100%; padding: 8px 10px; border: 1px solid var(--cv-line, #dfe5ec); border-radius: 8px; background: var(--cv-bg, #fff); color: var(--text-strong); font: inherit; font-size: 0.9rem; }
   .cf-edit__form input::placeholder { color: var(--text-muted); opacity: 0.6; }
@@ -413,25 +399,47 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
   .cf-edit__btns button { padding: 7px 14px; border: 1px solid var(--cv-line, #dfe5ec); border-radius: 8px; background: var(--cv-bg, #fff); color: var(--text-strong); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
   .cf-edit__btns button:hover { border-color: var(--cv-accent, #1f4e79); color: var(--cv-accent, #1f4e79); }
   .cf-edit__hint { grid-column: 1 / -1; margin: 0; font-size: 0.78rem; color: var(--text-muted); }
-  .cf-stats__nums { display: flex; gap: clamp(18px, 3vw, 34px); }
-  .cf-stats__nums b {
-    display: block; font-family: var(--font-display, sans-serif); font-weight: 800;
-    font-size: clamp(1.6rem, 1.2rem + 1.4vw, 2.2rem); line-height: 1; letter-spacing: -0.03em;
-    color: var(--text-strong); font-variant-numeric: tabular-nums;
+  /* Desktop: name and numbers on the left; Filter, + Add a paper and the status
+     buttons on the right, so the papers start right under the header. */
+  .cf-top {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    grid-template-areas: 'head tools' 'head chips'; align-items: start; gap: 10px 32px;
+    margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--cv-line, #dfe5ec);
   }
-  .cf-stats__nums b.is-ok { color: var(--pl-good, #166534); }
-  .cf-stats__nums b.is-bad { color: var(--pl-accent); }
-  .cf-stats__nums span { display: block; margin-top: 6px; font-size: 0.8rem; font-weight: 600; color: var(--text-muted); }
-  .cf-bar { display: flex; height: 8px; margin-top: 16px; background: var(--border-soft); overflow: hidden; }
-  .cf-bar i { display: block; height: 100%; }
-  .cf-bar__ok { background: var(--pl-good, #166534); }
-  .cf-bar__bad { background: var(--pl-accent); }
-  .cf-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 8px 0 0; font-size: 0.78rem; color: var(--text-muted); }
-  .cf-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: 1px; }
-  .cf-legend__ok::before { background: var(--pl-good, #166534); }
-  .cf-legend__bad::before { background: var(--pl-accent); }
-  .cf-legend__pending::before { background: var(--border-soft); outline: 1px solid var(--border); }
-  .cf-deadline { margin-top: 10px; }
+  .cf-top > .cf-head { grid-area: head; margin: 0; }
+  .cf-top > .cv-bar { grid-area: tools; justify-self: end; margin: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+  .cf-top > .cv-filters { grid-area: chips; justify-self: end; margin-block: 0; justify-content: flex-end; max-width: 640px; }
+  .cf-page .cv-bar .cv-sbox { order: 1; flex: 0 1 260px; margin-left: 0; }
+  .cf-add { order: 2; position: relative; }
+  .cf-add > summary {
+    display: inline-flex; align-items: center; height: 40px; padding: 0 14px; list-style: none; cursor: pointer;
+    border: 1px solid var(--cv-accent, #1f4e79); border-radius: 8px; background: var(--cv-accent, #1f4e79);
+    font-size: 0.85rem; font-weight: 700; color: #fff; white-space: nowrap;
+  }
+  .cf-add > summary::-webkit-details-marker { display: none; }
+  .cf-add > summary:hover { opacity: 0.9; }
+  .cf-add__panel {
+    position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; width: min(380px, calc(100vw - 32px));
+    padding: 16px; background: var(--cv-bg, #fff); border: 1px solid var(--cv-line, #dfe5ec); border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+  }
+  .cf-add__panel .pl-mini--col { margin: 0; max-width: none; }
+  .cf-add__hint { margin: 0 0 10px; font-size: 0.8rem; color: var(--text-muted); }
+  .cf-add__panel .pl-btn { width: 100%; justify-content: center; border-radius: 8px; background: var(--cv-accent, #1f4e79); border-color: var(--cv-accent, #1f4e79); text-transform: none; letter-spacing: 0; font-size: 0.9rem; }
+  @media (max-width: 1000px) {
+    .cf-top { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'head' 'tools' 'chips'; gap: 10px; }
+    .cf-top > .cv-bar, .cf-top > .cv-filters { justify-self: stretch; max-width: none; justify-content: flex-start; }
+    .cf-page .cv-bar .cv-sbox { flex: 1 1 0; min-width: 0; width: auto; }
+  }
+  /* Phones: name, one line of numbers, then the papers. */
+  @media (max-width: 640px) {
+    .cf-page .pl-crumb { margin-bottom: 2px; }
+    .cf-head { margin-bottom: 10px; }
+    .cf-head .cv-h1 { font-size: 1.45rem; }
+    .cf-meta { gap: 5px 6px; font-size: 0.78rem; }
+    .cf-meta__dl { margin-right: 2px; }
+    .cf-edit__form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
   .cs-all { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
   .cs-title { display: flex; align-items: flex-start; gap: 10px; }
   .cs-title > div { min-width: 0; }
@@ -464,6 +472,11 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
 
 <script>
   // Conference statuses use the shared Update bar (PipelineStatusCell): pick, then Update.
+
+  // "+ Add a paper" closes when you click or tap outside it, or press Escape.
+  const addBox = document.querySelector<HTMLDetailsElement>('.cf-add');
+  document.addEventListener('click', (e) => { if (addBox?.open && !addBox.contains(e.target as Node)) addBox.open = false; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && addBox?.open) addBox.open = false; });
 
   // Ticking papers opens the bar for acting on many at once.
   const bar = document.querySelector<HTMLFormElement>('[data-cs-bar]');

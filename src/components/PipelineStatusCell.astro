@@ -164,7 +164,7 @@ const editable =
      (input + button) both stretch to fill it via width:100%, so their
      right edges always land in exactly the same place instead of each
      sizing to its own content. */
-  .pl-status-form { display: grid; gap: 6px; width: 250px; }
+  .pl-status-form { display: grid; gap: 6px; width: 100%; max-width: 250px; }
   .pl-status-extra { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; }
   .pl-status-extra[hidden] { display: none; }
   .pl-status-extra input {
