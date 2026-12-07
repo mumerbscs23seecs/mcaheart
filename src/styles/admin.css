@@ -2,6 +2,8 @@
    dashboard/access views). Global, prefixed class names. */
 
 .adm { display: grid; gap: var(--space-m); }
+/* A wide table scrolls inside its panel instead of widening the page. */
+.adm > * { min-width: 0; }
 
 .adm-panel {
   padding: clamp(1.2rem, 1rem + 1.5vw, 2rem);

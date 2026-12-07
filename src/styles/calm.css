@@ -205,6 +205,10 @@ html[data-cv-icons='bold'] .cv-ib .cv-ic { stroke-width: 2.6; }
   .cv-sbox input { width: 100%; }
   .cv-pet { transform: scale(0.75); transform-origin: left bottom; }
 }
+/* Phones: the pet would sit on top of titles and statuses. */
+@media (max-width: 640px) {
+  .cv-pet { display: none !important; }
+}
 
 /* A number with a status dot (accepted / rejected counts). */
 .cv-dotnum { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--c); }
@@ -396,6 +400,9 @@ html[data-cv-icons='bold'] .cv-ib .cv-ic { stroke-width: 2.6; }
 .cv-field :is(input, select, textarea):focus { border-color: var(--cv-accent); box-shadow: 0 0 0 3px var(--cv-tint); }
 .cv-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 560px) { .cv-row2 { grid-template-columns: 1fr; } }
+/* Form boxes never push a card wider than the screen (date inputs are wide by default). */
+.cv-field { min-width: 0; }
+.cv-field :is(input, select, textarea) { max-width: 100%; min-width: 0; }
 
 /* Number stepper. */
 .cv-step { display: inline-flex; align-items: center; border: 1px solid var(--cv-line); border-radius: 8px; overflow: hidden; background: var(--cv-bg); }

@@ -136,6 +136,28 @@ if (gate === '1') {
     mail = { template: 'stage_update', stageLabel, stage, to: [p0.lead_id, p0.analyst_id, p0.colead_id] };
   }
   actionLabel = `Set status to ${stageLabel}`;
+} else if (['conf-status', 'undo-manuscript', 'undo-journal-submission', 'undo-journal-outcome'].includes(gate)) {
+  // Fixing a decision: applies directly, no email. Every undo is written in the paper's history.
+  const call =
+    gate === 'conf-status'
+      ? supabase.rpc('set_conference_status', { p_attempt: String(form.get('attempt') ?? ''), p_status: String(form.get('status') ?? '') })
+      : supabase.rpc(
+          gate === 'undo-manuscript' ? 'undo_manuscript_start' : gate === 'undo-journal-submission' ? 'undo_journal_submission' : 'undo_journal_outcome',
+          { p_project: projectId },
+        );
+  const { error } = await call;
+  const sep = dest.includes('?') ? '&' : '?';
+  if (error) {
+    const msg = /function|column|schema cache/i.test(error.message) ? 'Run mca-pipeline/conference-tracks.sql in Supabase first.' : error.message;
+    return Astro.redirect(`${dest}${sep}err=${encodeURIComponent(msg)}`);
+  }
+  const done: Record<string, string> = {
+    'conf-status': 'Conference status updated.',
+    'undo-manuscript': 'Moved back to Conferences.',
+    'undo-journal-submission': 'Journal submission undone.',
+    'undo-journal-outcome': 'Journal decision undone. The paper is back to Under review.',
+  };
+  return Astro.redirect(`${dest}${sep}ok=${encodeURIComponent(done[gate])}`);
 } else if (gate === 'clear-reassignment') {
   // Administrative housekeeping, not a status change - applies directly, no email/preview.
   const { error } = await supabase.rpc('clear_reassignment_flag', { p_project: projectId });

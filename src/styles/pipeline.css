@@ -73,10 +73,16 @@
   padding: 0 32px;
   display: flex;
   align-items: center;
-  justify-content: center;
+  /* Centred when it fits; when it doesn't (phones) it starts at the left and scrolls,
+     so the first tab is never cut off. */
+  justify-content: flex-start;
   gap: clamp(0.75rem, 0.5rem + 1.2vw, 1.75rem);
   overflow-x: auto;
+  scrollbar-width: none;
 }
+.pl-tabs__row::-webkit-scrollbar { display: none; }
+.pl-tabs__row > :first-child { margin-left: auto; }
+.pl-tabs__row > :last-child { margin-right: auto; }
 .pl-tabs { border-bottom: 1px solid var(--border); }
 .pl-tab {
   padding: 14px 2px;
@@ -599,6 +605,17 @@ select.pl-status:focus-visible { outline: 2px solid var(--pl-accent); outline-of
   color: var(--text-strong, #1e293b);
 }
 .pl-actrow input[data-journal-input] { min-width: 230px; }
+/* Phones: the label sits above its controls, and controls shrink to the card. */
+@media (max-width: 640px) {
+  .pl-actrow { align-items: stretch; }
+  .pl-actlbl { flex: 1 1 100%; }
+  .pl-actrow > :is(select, input, form, div, details) { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  .pl-actrow input[data-journal-input] { min-width: 0; }
+  .pl-mini { width: 100%; }
+  .pl-mini > :is(input, select) { flex: 1 1 100%; min-width: 0; }
+  .pl-mini--col { max-width: none; }
+  .pl-actions :is(select, input:not([type='checkbox']):not([type='radio']), textarea) { max-width: 100%; min-width: 0; }
+}
 .pl-inline-details > summary {
   /* Only as wide as its text - a block summary made the whole row clickable. */
   display: inline-block;

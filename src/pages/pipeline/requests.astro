@@ -275,6 +275,8 @@ const OPTIONS = [
   .rq-tick:has(input:checked) { border-color: var(--cv-accent); background: var(--cv-tint); }
   .rq-tick input, .rq-check input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--cv-accent); }
   .rq-row3 { display: grid; grid-template-columns: 120px 1fr 1fr; gap: 12px; }
+  .rq-row3 > * { min-width: 0; }
+  .rq-row3 :is(input, select) { width: 100%; min-width: 0; }
   .rq-seg { display: flex; flex-wrap: wrap; gap: 6px; }
   .rq-seg label { cursor: pointer; }
   .rq-seg input { position: absolute; opacity: 0; pointer-events: none; }

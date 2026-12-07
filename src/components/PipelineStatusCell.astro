@@ -6,8 +6,12 @@ interface Props {
   /** A project_list row - needs id, phase, stage, stage_label, days_in_stage, archived_at. */
   project: any;
   isAdmin: boolean;
+  /** One conference entry of this paper (conference-tracks.sql): its own status, saved
+   *  through the same Update bar. Admins only. */
+  attempt?: { id: string; status: string; label?: string };
 }
-const { project: p, isAdmin } = Astro.props;
+const { project: p, isAdmin, attempt } = Astro.props;
+const CONF_STAGES = stagesFor('conference');
 // So a change made from a list drops the person back on that list, not the detail page.
 const returnTo = Astro.url.pathname + Astro.url.search;
 
@@ -28,16 +32,21 @@ const OUTCOME_ROUTE: Record<string, Record<string, Route>> = {
     rejected_no_comments: { gate: 'journal-outcome', outcome: 'rejected', rejectStage: 'rejected_no_comments' },
   },
 };
+// A conference paper's current entry can be re-decided (conference-tracks.sql), so a
+// decided one still counts as the attempt to act on.
 const openAttempt =
-  p.phase === 'journal' ? p.open_journal_attempt_id : p.phase === 'conference' ? p.open_conference_attempt_id : null;
+  p.phase === 'journal' ? p.open_journal_attempt_id
+  : p.phase === 'conference' ? (p.open_conference_attempt_id ?? p.current_conference_attempt_id)
+  : null;
 // A journal paper with no open attempt still offers every status: the
 // outcome is then saved as a plain stage change instead of through the gate.
 const routeFor = (code: string): Route | undefined =>
   p.phase === 'journal' && !openAttempt ? undefined : OUTCOME_ROUTE[p.phase]?.[code];
 const isOutcome = (code: string) => !!OUTCOME_ROUTE[p.phase]?.[code];
-// A decided abstract is frozen - its status cell becomes read-only.
+// A decided abstract is read-only for members. Admins can change it (that is the undo)
+// whenever the entry it belongs to is known.
 const FROZEN: Record<string, string[]> = { conference: ['accepted', 'rejected'] };
-const frozen = FROZEN[p.phase] ?? [];
+const frozen = isAdmin && openAttempt ? [] : FROZEN[p.phase] ?? [];
 
 // Admins see the full set (outcomes only when there's an open attempt to
 // decide); members never see outcome codes - those aren't theirs to set,
@@ -64,7 +73,20 @@ const editable =
   phaseOK && !p.archived_at && !frozen.includes(p.stage) && options.length > 1;
 ---
 
-{!editable ? (
+{attempt && isAdmin ? (
+  <form method="post" action={`/pipeline/projects/${p.id}/gate`} class="pl-status-form" data-status-form>
+    <input type="hidden" name="gate" value="conf-status" />
+    <input type="hidden" name="attempt" value={attempt.id} />
+    <input type="hidden" name="return" value={returnTo} />
+    <select class="pl-status" name="status" aria-label={attempt.label ?? `Conference status for ${p.title ?? p.ref}`} data-status-select>
+      {CONF_STAGES.map((s: any) => (
+        <option value={s.code} selected={s.code === attempt.status} data-color={stageColor('conference', s.code)}>{s.label}</option>
+      ))}
+    </select>
+  </form>
+) : attempt ? (
+  <span class="pl-status">{CONF_STAGES.find((s: any) => s.code === attempt.status)?.label ?? attempt.status}</span>
+) : !editable ? (
   <span class:list={['pl-status', warn && 'pl-status--warn']}>{p.stage_label}</span>
 ) : isAdmin ? (
   <form method="post" action={`/pipeline/projects/${p.id}/gate`} class="pl-status-form" data-status-form>

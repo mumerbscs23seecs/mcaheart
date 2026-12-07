@@ -60,26 +60,13 @@ const leadsAPaper = isAdmin
   : ((await supabase.from('projects').select('id', { count: 'exact', head: true })
       .eq('lead_id', person.id).is('archived_at', null).is('deleted_at', null)).count ?? 0) > 0;
 
-// Admin: database papers (TriNetX, NIS, NRD, DMC PCI) still without an analyst.
-const noAnalystCount = () =>
-  supabase
-    .from('projects')
-    .select('id', { count: 'exact', head: true })
-    .in('study_type', ['TriNetX', 'NIS', 'NRD', 'DMC PCI'])
-    .is('analyst_id', null)
-    .neq('stage', 'published')
-    .is('archived_at', null)
-    .is('hidden_at', null)
-    .is('deleted_at', null);
-
-const [confN, ongoingN, subsN, pubN, anN] = await Promise.all([
+const [confN, ongoingN, subsN, pubN] = await Promise.all([
   isAdmin
     ? supabase.from('conferences').select('id', { count: 'exact', head: true })
     : phaseCount('conference'),
   phaseCount('manuscript'),
   isAdmin ? journalStageCount('neq') : phaseCount('journal'),
   isAdmin ? journalStageCount('eq') : Promise.resolve({ count: null }),
-  isAdmin ? noAnalystCount() : Promise.resolve({ count: null }),
 ]);
 
 const flashOk = Astro.url.searchParams.get('ok');
@@ -92,8 +79,7 @@ const tabs: Tab[] = [
   ...(isAdmin
     ? [
         { key: 'published', label: 'Published', href: '/pipeline/published', count: pubN.count ?? null },
-        // The count is papers still waiting for an analyst.
-        { key: 'analysis', label: 'Analysis', href: '/pipeline/analysis', count: anN.count ?? null, alert: true },
+        // Analysis lives under Manage in the app bar.
       ]
     : []),
   // Admins now reach these two from the top app bar (Manage > Tasks, and
@@ -136,7 +122,7 @@ const tabs: Tab[] = [
   </head>
   <body class="pl-body">
     <AppBar
-      active={isAdmin && active === 'tasks' ? 'tasks' : isAdmin && active === 'ideas' ? 'new-idea' : isAdmin && active === 'learning' ? 'learning' : 'pipeline'}
+      active={isAdmin && active === 'tasks' ? 'tasks' : isAdmin && active === 'ideas' ? 'new-idea' : isAdmin && active === 'learning' ? 'learning' : isAdmin && active === 'analysis' ? 'analysis' : 'pipeline'}
       name={person.full_name}
       role={person.role}
       email={person.email}

@@ -31,6 +31,25 @@ if (!isAdmin) query = scopeProjects(query, person);
 const { data: rows, error } = await query;
 const list = rows ?? [];
 
+// Each paper's conference trail, oldest first: "ACC 2026 Rejected → TCT 2027 Submitted".
+// The status of each entry is its own (conference-tracks.sql); before that, the decision.
+const ids = list.map((p: any) => p.id);
+let trailRows: any[] = [];
+if (ids.length) {
+  const withStatus = await supabase.from('conference_attempts').select('project_id,status,outcome,submitted_on,conference:conferences(name)').in('project_id', ids).order('submitted_on');
+  trailRows = withStatus.error
+    ? (await supabase.from('conference_attempts').select('project_id,outcome,submitted_on,conference:conferences(name)').in('project_id', ids).order('submitted_on')).data ?? []
+    : withStatus.data ?? [];
+}
+const CONF_LABEL = Object.fromEntries(stagesFor('conference').map((s: any) => [s.code, s.label]));
+const trail = new Map<string, { name: string; label: string; tone: string }[]>();
+for (const r of trailRows) {
+  const code = r.status ?? r.outcome ?? 'submitted';
+  const label = r.status ? CONF_LABEL[code] ?? code : r.outcome ? r.outcome[0].toUpperCase() + r.outcome.slice(1) : 'Pending';
+  const tone = code === 'accepted' ? 'ok' : code === 'rejected' ? 'bad' : code === 'not_sent' ? 'off' : 'open';
+  trail.set(r.project_id, [...(trail.get(r.project_id) ?? []), { name: r.conference?.name ?? 'Conference', label, tone }]);
+}
+
 // Short chip names so all six fit on one line; the full name shows on hover.
 const SHORT: Record<string, string> = {
   ms_1_4: '1/6 Analysis',
@@ -85,6 +104,13 @@ const chips = stagesFor('manuscript').map((s: any) => ({
                   {p.analyst_name ? ` · analyst ${p.analyst_name}` : ''}
                   {p.parked ? ' · parked' : ''}
                 </div>
+                {trail.get(p.id) && (
+                  <div class="og-trail" title="Conference history">
+                    {trail.get(p.id)!.map((t, i) => (
+                      <>{i > 0 && <span class="og-trail__arrow" aria-hidden="true">→</span>}<span class:list={['og-trail__item', `is-${t.tone}`]}>{t.name} <b>{t.label}</b></span></>
+                    ))}
+                  </div>
+                )}
               </td>
               <td class="cv-classic cv-hide-sm sm">{p.current_conference ?? '-'}</td>
               <td class="cv-classic cv-hide-sm nw sm">{fmtDate(p.created_at)}</td>
@@ -112,3 +138,13 @@ const chips = stagesFor('manuscript').map((s: any) => ({
   </div>
   <CalmDock />
 </PipelineLayout>
+
+<style>
+  .og-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; font-size: 0.75rem; }
+  .og-trail__item { padding: 1px 7px; border-radius: 999px; background: var(--cv-soft, #f5f7fa); border: 1px solid var(--cv-line, #dfe5ec); color: var(--text-muted); white-space: nowrap; }
+  .og-trail__item b { font-weight: 700; }
+  .og-trail__item.is-ok b { color: #166534; }
+  .og-trail__item.is-bad b { color: #a12a2a; }
+  .og-trail__item.is-open { background: var(--cv-tint, #e6eef7); border-color: transparent; color: var(--cv-accent, #1f4e79); }
+  .og-trail__arrow { color: var(--text-muted); opacity: 0.6; }
+</style>

@@ -1,5 +1,6 @@
 ---
 import PipelineLayout from '../../../layouts/PipelineLayout.astro';
+import PipelineStatusCell from '../../../components/PipelineStatusCell.astro';
 import MenteeReviewForm from '../../../components/MenteeReviewForm.astro';
 import MenteeReviewList from '../../../components/MenteeReviewList.astro';
 import { listReviews, average } from '../../../lib/mentee-reviews';
@@ -34,13 +35,23 @@ const who = new Map((peopleRows ?? []).map((r: any) => [r.id, r]));
 const teamMembers = teamMemberIds.map((id) => who.get(id)).filter(Boolean) as { id: string; full_name: string }[];
 
 
-const { data: confAttempts } = await supabase
+// Each conference entry has its own status once conference-tracks.sql is run.
+const CONF_SELECT = 'id,outcome,submitted_on,decided_on,recycled_from,conference:conferences(name),presenter:people!conference_attempts_presenter_id_fkey(full_name)';
+let { data: confAttempts, error: confErr } = await supabase
   .from('conference_attempts')
-  .select('id,outcome,submitted_on,decided_on,recycled_from,conference:conferences(name),presenter:people!conference_attempts_presenter_id_fkey(full_name)')
+  .select(`${CONF_SELECT},status,moved_to,status_changed_at`)
   .eq('project_id', id)
   .order('submitted_on', { ascending: false })
   .order('id', { ascending: false });
-const pendingAttempt = (confAttempts ?? []).find((a: any) => a.outcome == null);
+const confTracks = !confErr;
+if (confErr) {
+  ({ data: confAttempts } = await supabase.from('conference_attempts').select(CONF_SELECT).eq('project_id', id)
+    .order('submitted_on', { ascending: false }).order('id', { ascending: false }));
+}
+const DECIDED = ['accepted', 'rejected', 'not_sent'];
+const pendingAttempt = (confAttempts ?? []).find((a: any) => (confTracks ? !DECIDED.includes(a.status) : a.outcome == null));
+const CONF_STATUS = stagesFor('conference');
+const confLabel = (code: string) => CONF_STATUS.find((s: any) => s.code === code)?.label ?? code;
 
 const { data: journalAttempts } = await supabase
   .from('journal_attempts')
@@ -569,6 +580,34 @@ const peopleRows2: { label: string; name: string | null }[] = [
         </div>
       )}
 
+      {/* Undo a decision */}
+      {(() => {
+        const newestJournal = (journalAttempts ?? [])[0];
+        const undo: { gate: string; label: string; ask: string }[] = [];
+        if (p.phase === 'manuscript' && (confAttempts ?? []).length > 0)
+          undo.push({ gate: 'undo-manuscript', label: 'Move back to Conferences only', ask: 'Take this paper out of Ongoing and back to Conferences only?' });
+        if (p.phase === 'journal' && newestJournal && !newestJournal.outcome)
+          undo.push({ gate: 'undo-journal-submission', label: `Undo the submission to ${newestJournal.journal}`, ask: `Remove the submission to ${newestJournal.journal}?` });
+        if (p.phase === 'journal' && newestJournal?.outcome)
+          undo.push({ gate: 'undo-journal-outcome', label: `Undo "${newestJournal.outcome}" at ${newestJournal.journal}`, ask: `Undo the "${newestJournal.outcome}" decision at ${newestJournal.journal}? The paper goes back to Under review.` });
+        else if (p.phase === 'journal' && newestJournal && !newestJournal.outcome && (journalAttempts ?? [])[1]?.outcome)
+          undo.push({ gate: 'undo-journal-outcome', label: `Undo "${(journalAttempts ?? [])[1].outcome}" at ${(journalAttempts ?? [])[1].journal}`, ask: `Undo the "${(journalAttempts ?? [])[1].outcome}" decision at ${(journalAttempts ?? [])[1].journal}? The resubmission to ${newestJournal.journal} is removed too, and the paper goes back to Under review.` });
+        return undo.length > 0 && (
+          <div class="pl-actrow">
+            <label class="pl-actlbl">Undo</label>
+            <div class="pd-undo">
+              {undo.map((u) => (
+                <form method="post" action={`/pipeline/projects/${id}/gate`} onsubmit={`return confirm(${JSON.stringify(u.ask)})`}>
+                  <input type="hidden" name="gate" value={u.gate} />
+                  <button class="pl-btn pl-btn--ghost" type="submit">{u.label}</button>
+                </form>
+              ))}
+              <span class="pl-muted pl-small">Abstract decisions are undone by picking another status in the conference history below.</span>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Abstract outcome */}
       {pendingAttempt && (
         <form method="post" action={`/pipeline/projects/${id}/gate`} class="pl-actrow">
@@ -581,11 +620,11 @@ const peopleRows2: { label: string; name: string | null }[] = [
         </form>
       )}
 
-      {/* GATE 1 - idea/conference -> a conference */}
-      {['idea', 'conference'].includes(p.phase) && (
+      {/* GATE 1 - any paper can be sent to a conference (Ongoing / journal papers keep their place) */}
+      {['idea', 'conference', 'manuscript', 'journal'].includes(p.phase) && (
         <form method="post" action={`/pipeline/projects/${id}/gate`} class="pl-actrow">
           <input type="hidden" name="gate" value="1" />
-          <label class="pl-actlbl">Send to conference</label>
+          <label class="pl-actlbl">{['manuscript', 'journal'].includes(p.phase) ? 'Also send to a conference' : 'Send to conference'}</label>
           <select name="conference" required>
             <option value="">Choose…</option>
             {(allConferences ?? []).map((c: any) => <option value={c.name}>{c.name}</option>)}
@@ -602,7 +641,7 @@ const peopleRows2: { label: string; name: string | null }[] = [
             <input type="hidden" name="gate" value="2" />
             <input type="hidden" name="proceed" value="yes" />
             <input name="review_url" placeholder="Reviewed abstract link (optional)" title={DOC_LINK_HINT} />
-            <button class="pl-btn" type="submit">Proceed to full text →</button>
+            <button class="pl-btn" type="submit" title="Adds it to Ongoing. It stays on Conferences with its own status.">Start the manuscript →</button>
           </form>
           <details class="pl-inline-details">
             <summary>Not proceeding</summary>
@@ -812,7 +851,8 @@ const peopleRows2: { label: string; name: string | null }[] = [
 
       {confAttempts && confAttempts.length > 0 && (
         <section class="pd-card">
-          <h2>Conference submission history ({confAttempts.length})</h2>
+          <h2>Conference history ({confAttempts.length})</h2>
+          {['manuscript', 'journal'].includes(p.phase) && <p class="pl-muted pl-small">This paper is also in {p.phase === 'manuscript' ? 'Ongoing' : 'Submissions'}. Its conference entries keep their own status.</p>}
           <dl class="pd-hist">
             {confAttempts.map((a: any) => {
               const recycledFromName = a.recycled_from
@@ -822,10 +862,16 @@ const peopleRows2: { label: string; name: string | null }[] = [
                 <>
                   <dt>{a.conference?.name}</dt>
                   <dd>
-                    {a.outcome ?? 'pending'} · Submitted {a.submitted_on ? fmtDate(a.submitted_on) : 'date unknown'}
+                    {confTracks && isAdmin && !p.archived_at ? (
+                      <span class="pd-cstat"><PipelineStatusCell project={p} isAdmin={true} attempt={{ id: a.id, status: a.status, label: `Status at ${a.conference?.name}` }} /></span>
+                    ) : (
+                      <b>{confTracks ? confLabel(a.status) : a.outcome ?? 'pending'}</b>
+                    )}
+                    {' '}· Added {a.submitted_on ? fmtDate(a.submitted_on) : 'date unknown'}
                     {a.decided_on && ` · Decided ${fmtDate(a.decided_on)}`}
                     {a.presenter?.full_name && ` · Presenter ${a.presenter.full_name}`}
-                    {recycledFromName && ` · previously submitted to ${recycledFromName}`}
+                    {recycledFromName && ` · came from ${recycledFromName}`}
+                    {confTracks && a.moved_to && ` · moved to ${confAttempts!.find((x: any) => x.id === a.moved_to)?.conference?.name ?? 'another conference'}`}
                   </dd>
                 </>
               );
@@ -1006,6 +1052,9 @@ const peopleRows2: { label: string; name: string | null }[] = [
   .pd :is(input, textarea)::placeholder { color: var(--cv-ink); opacity: 0.5; }
   .pd :is(input, select, textarea):focus { outline: none; border-color: var(--cv-accent); box-shadow: 0 0 0 3px var(--cv-tint); }
   .pd .pl-actions { border: 1px solid var(--cv-line); }
+  .pd-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .pd-undo form { margin: 0; }
+  .pd-cstat { display: block; margin: 4px 0; }
   .pd .pl-actions > h2 { font-family: inherit; font-size: 1rem; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--cv-ink); margin: 0 0 12px; }
   .pd .pl-actlbl { font-family: inherit; text-transform: none; letter-spacing: 0; font-size: 0.9375rem; font-weight: 600; color: var(--cv-ink); }
 
@@ -1015,6 +1064,10 @@ const peopleRows2: { label: string; name: string | null }[] = [
     .pd-move select { flex: 1; width: auto; }
   }
   @media (max-width: 640px) {
+    .pd-card { min-width: 0; overflow-wrap: anywhere; }
+    .pd-add .pl-field { flex-basis: 100%; }
+    .pd-add .pl-field :is(select, input) { width: 100%; min-width: 0; }
+    .pd-add .pl-btn { flex: 1 1 auto; }
     .pd-head { flex-direction: column; }
     .pd-card, .pd-pipe { padding: 20px; }
     .pd-now b { font-size: 1.125rem; }
