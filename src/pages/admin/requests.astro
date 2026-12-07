@@ -226,6 +226,11 @@ const detailRows = (r: RequestRecord) => intentRows(r);
   .rp-sent__body { margin: 0.6rem 0 0.2rem; font-size: 0.86rem; line-height: 1.6; color: var(--text); white-space: pre-wrap; }
 
   .reqs__filter { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: var(--space-m); }
+  @media (max-width: 820px) {
+    .reqs__filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .reqs__filter::-webkit-scrollbar { display: none; }
+    .reqs__filter > * { flex: none; white-space: nowrap; }
+  }
   .reqs__chip {
     display: inline-flex;
     align-items: center;

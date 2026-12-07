@@ -77,6 +77,12 @@ html[data-cv-icons='duo'] .cv-ic .f { fill: color-mix(in srgb, var(--cv-accent) 
 .cv-filters button b { font-weight: 700; margin-left: 5px; }
 .cv-filters button:hover { background: var(--cv-soft); }
 .cv-filters button.on { background: var(--cv-tint); font-weight: 700; }
+/* Phones: every filter row is one swipeable line (like Ongoing) instead of a tall block. */
+@media (max-width: 820px) {
+  .cv-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; }
+  .cv-filters::-webkit-scrollbar { display: none; }
+  .cv-filters > * { flex: none; white-space: nowrap; }
+}
 
 /* ---- table: the title column gets every pixel the others don't need */
 .cv-table { width: 100%; border-collapse: collapse; table-layout: fixed; }

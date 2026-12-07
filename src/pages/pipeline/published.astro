@@ -58,7 +58,7 @@ const journalHref = (p: any) => journalSiteHref(p.current_journal, portal.get(p.
           {list.map((p: any) => {
             const journal = journalHref(p);
             return (
-              <tr data-cv-row data-cv-info={drawerInfo(p)} data-cv-f={p.stage} data-cv-text={`${p.full_title ?? ''} ${p.title ?? ''} ${p.ref ?? ''}`}>
+              <tr data-cv-row data-cv-info={drawerInfo(p)} data-cv-f={p.stage} data-cv-text={`${p.full_title ?? ''} ${p.title ?? ''} ${p.ref ?? ''} ${p.lead_name ?? ''} ${p.analyst_name ?? ''}`}>
                 <td class="t">
                   <a href={`/pipeline/projects/${p.id}`} data-panel={p.id}>{p.full_title || p.title}</a>
                   <div class="cv-sub">

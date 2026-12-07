@@ -306,7 +306,7 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
       </thead>
       <tbody>
         {rows.map(({ attempt: a, p }: any) => (
-          <tr data-cv-row data-cv-info={drawerInfo(p)} data-cv-f={keyFor(a, p)} data-cv-text={`${p.full_title ?? ''} ${p.title ?? ''} ${p.ref ?? ''}`}>
+          <tr data-cv-row data-cv-info={drawerInfo(p)} data-cv-f={keyFor(a, p)} data-cv-text={`${p.full_title ?? ''} ${p.title ?? ''} ${p.ref ?? ''} ${p.lead_name ?? ''} ${p.analyst_name ?? ''}`}>
             <td class="t">
               <div class="cs-title">
                 <input type="checkbox" class="cs-pick" data-cs-pick value={a.id} aria-label={`Tick ${p.ref}`} />
@@ -448,7 +448,7 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
   .cs-notes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .cs-note { font-size: 0.75rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--cv-tint, #e6eef7); color: var(--cv-accent, #1f4e79); }
   .cs-note--moved { background: var(--cv-soft, #f5f7fa); color: var(--text-muted); border: 1px solid var(--cv-line, #dfe5ec); }
-  .cs-bar { position: sticky; bottom: 12px; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; padding: 12px 16px; background: var(--cv-bg, #fff); border: 1px solid var(--cv-line, #dfe5ec); border-top: 3px solid var(--cv-accent, #1f4e79); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12); }
+  .cs-bar { position: sticky; bottom: 12px; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; padding: 12px 16px; background: var(--cv-bg, #fff); border: 1px solid var(--cv-line, #dfe5ec); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12); }
   .cs-bar[hidden] { display: none; }
   .cs-bar__n { font-size: 0.9rem; }
   .cs-bar__grp { display: inline-flex; gap: 6px; }

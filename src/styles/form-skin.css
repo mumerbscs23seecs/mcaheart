@@ -128,8 +128,7 @@
 }
 .iskin-rail a:hover { color: var(--accent); }
 .iskin-rail .n { flex: none; min-width: 1.1ch; color: var(--accent); font-size: 0.8125rem; font-weight: 700; }
-.iskin-rail .on a { border-left-color: var(--accent); font-weight: 700; }
-.iskin-rail .done a { border-left-color: var(--tint); }
+.iskin-rail .on a { font-weight: 700; }
 
 @media (max-width: 640px) {
   .iskin .ifrow { grid-template-columns: 1fr; }

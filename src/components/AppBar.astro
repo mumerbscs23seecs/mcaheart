@@ -525,7 +525,7 @@ const navItems: (NavLink | NavMenu)[] = isAdmin
       box-shadow: none;
     }
     .appbar__nav > .appbar__link:hover { color: var(--text-strong); border-color: var(--border); }
-    .appbar__nav > .appbar__link.is-active { border-color: #7a1322; color: #7a1322; box-shadow: inset 0 0 0 1px #7a1322; }
+    .appbar__nav > .appbar__link.is-active { color: #7a1322; background: color-mix(in srgb, #7a1322 7%, var(--surface)); }
     .appbar__nav > .appbar__link[href='/pipeline/ideas'] { background: #7a1322; border-color: #7a1322; color: #fff; }
     .appbar__nav > .appbar__link[href='/pipeline/ideas']::before { content: '+'; font-size: 1.1rem; line-height: 1; }
 
@@ -551,12 +551,12 @@ const navItems: (NavLink | NavMenu)[] = isAdmin
     .appbar__menu-item .appbar__badge-n { margin-left: auto; min-width: 1.6em; height: 1.6em; font-size: 0.72rem; background: #7a1322; color: #fff; box-shadow: none; }
     .appbar__menu-item:has(.appbar__badge-n)::after { margin-left: 4px; }
     .appbar__menu-item:hover { background: var(--bg-tint); }
-    .appbar__menu-item.is-active { color: #7a1322; background: color-mix(in srgb, #7a1322 7%, var(--surface)); box-shadow: inset 3px 0 0 #7a1322; }
+    .appbar__menu-item.is-active { color: #7a1322; background: color-mix(in srgb, #7a1322 7%, var(--surface)); }
     :root[data-theme='dark'] .appbar__menu-item.is-active,
-    :root[data-theme='dark'] .appbar__nav > .appbar__link.is-active:not([href='/pipeline/ideas']) { color: #f3a49a; background: color-mix(in srgb, #e5566c 14%, var(--surface)); box-shadow: inset 3px 0 0 #e5566c; border-color: #e5566c; }
+    :root[data-theme='dark'] .appbar__nav > .appbar__link.is-active:not([href='/pipeline/ideas']) { color: #f3a49a; background: color-mix(in srgb, #e5566c 14%, var(--surface)); }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme='light']) .appbar__menu-item.is-active,
-      :root:not([data-theme='light']) .appbar__nav > .appbar__link.is-active:not([href='/pipeline/ideas']) { color: #f3a49a; background: color-mix(in srgb, #e5566c 14%, var(--surface)); box-shadow: inset 3px 0 0 #e5566c; border-color: #e5566c; }
+      :root:not([data-theme='light']) .appbar__nav > .appbar__link.is-active:not([href='/pipeline/ideas']) { color: #f3a49a; background: color-mix(in srgb, #e5566c 14%, var(--surface)); }
       :root:not([data-theme='light']) .appbar__navchip--out { color: #f08a7e; }
     }
     /* Members' menu is only their account card: no full-screen sheet. */

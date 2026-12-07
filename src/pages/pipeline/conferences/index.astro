@@ -158,7 +158,7 @@ if (isAdmin) {
   <div class="cv cf">
   {isAdmin ? (
     <>
-      <CalmBar title="Conferences" count={rows.length} placeholder="Filter by name">
+      <CalmBar title="Conferences" count={rows.length} placeholder="Filter">
         <button type="button" class="cv-btn cv-btn--pri" data-cf-new><Fragment set:html={icon('plus')} /> Add a conference</button>
       </CalmBar>
       {flash && <p class:list={['cv-flash', flash.tone === 'error' && 'cv-flash--err']} role="status">{flash.text}</p>}
@@ -297,7 +297,7 @@ if (isAdmin) {
           </thead>
           <tbody>
             {mine.map((p) => (
-              <tr data-cv-row data-cv-text={p.title} data-cv-info={drawerInfo(p)}>
+              <tr data-cv-row data-cv-text={`${p.title ?? ''} ${p.ref ?? ''} ${p.current_conference ?? ''} ${p.lead_name ?? ''} ${p.analyst_name ?? ''}`} data-cv-info={drawerInfo(p)}>
                 <td class="t">
                   <a href={`/pipeline/projects/${p.id}`}>{p.title}</a>
                   <div class="cv-sub"><span class="cv-num">{p.ref}</span>{p.analyst_name && <>&ensp;Analyst {p.analyst_name}</>}{p.alsoElsewhere && <>&ensp;Also in {p.phase === 'manuscript' ? 'Ongoing' : 'Submissions'}: {p.stage_label}</>}</div>

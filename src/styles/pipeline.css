@@ -959,7 +959,6 @@ select.pl-status:focus-visible { outline: 2px solid var(--pl-accent); outline-of
 .pl-authcard {
   background: var(--surface, #fff);
   border: 1px solid var(--ink);
-  border-top: 3px solid var(--blue);
   border-radius: 0;
   box-shadow: none;
   padding: 32px;
