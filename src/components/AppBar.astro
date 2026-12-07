@@ -506,7 +506,6 @@ const navItems: (NavLink | NavMenu)[] = isAdmin
      the bar. Every page is one tap away - no second level - with counts as pills.
      Red only marks the page you're on and the New idea button. */
   @media (max-width: 720px) {
-    html.is-nav-locked, html.is-nav-locked body { overflow: hidden; }
     .appbar.is-nav-open .appbar__nav {
       display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 10px;
       position: fixed; top: var(--appbar-h, 57px); left: 0; right: 0; bottom: 0; z-index: 150;
@@ -625,7 +624,6 @@ const navItems: (NavLink | NavMenu)[] = isAdmin
       const setNav = (open) => {
         if (open) bar.style.setProperty('--appbar-h', `${Math.round(bar.getBoundingClientRect().bottom)}px`);
         bar.classList.toggle('is-nav-open', open);
-        document.documentElement.classList.toggle('is-nav-locked', open);
         burger.setAttribute('aria-expanded', String(open));
       };
       burger.addEventListener('click', () => setNav(!bar.classList.contains('is-nav-open')));
