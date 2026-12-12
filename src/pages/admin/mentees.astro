@@ -71,6 +71,69 @@ if (supabase && Astro.request.method === 'POST') {
       : { tone: 'ok', text: made ? `Set up ${made} login${made === 1 ? '' : 's'} on the ${START_PW}. No emails were sent.` : 'Everyone already has a login.' };
   }
 
+  // ---- Name and emails (members-and-ongoing.sql adds other_emails).
+  if (action === 'edit-person') {
+    const admin = supabaseAdmin();
+    const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+    const name = String(form.get('name') ?? '').trim();
+    const email = String(form.get('email') ?? '').trim().toLowerCase();
+    const others = [...new Set(String(form.get('other_emails') ?? '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+    const { data: target } = await admin.from('people').select('id,full_name,email,auth_id').eq('id', personId).maybeSingle();
+    if (!target) flash = { tone: 'error', text: 'That person was not found.' };
+    else if (!name) flash = { tone: 'error', text: 'The name cannot be empty.' };
+    else if (email && !EMAIL_RE.test(email)) flash = { tone: 'error', text: `"${email}" is not a valid email address.` };
+    else if (others.some((x) => !EMAIL_RE.test(x))) flash = { tone: 'error', text: `Not a valid email: ${others.filter((x) => !EMAIL_RE.test(x)).join(', ')}` };
+    else {
+      const newEmail = email || target.email;
+      const { data: taken } = newEmail !== target.email
+        ? await admin.from('people').select('id,full_name').ilike('email', newEmail).neq('id', target.id).maybeSingle()
+        : { data: null };
+      if (taken) flash = { tone: 'error', text: `${newEmail} already belongs to ${taken.full_name}. If they are the same person, use "Merge with another account" instead.` };
+      else {
+        const row: Record<string, unknown> = { full_name: name, email: newEmail, other_emails: others.filter((x) => x !== newEmail) };
+        let { error } = await admin.from('people').update(row).eq('id', target.id);
+        if (error && /other_emails/.test(error.message)) {
+          delete row.other_emails;
+          ({ error } = await admin.from('people').update(row).eq('id', target.id));
+          if (!error && others.length) error = { message: 'Name and email saved. Extra emails need members-and-ongoing.sql to be run in Supabase first.' } as any;
+        }
+        if (!error && target.auth_id && newEmail !== target.email) {
+          const { error: aErr } = await admin.auth.admin.updateUserById(target.auth_id, { email: newEmail, email_confirm: true });
+          if (aErr) error = { message: `Saved, but their login email could not be changed: ${aErr.message}` } as any;
+        }
+        if (error) flash = { tone: 'error', text: error.message };
+        else {
+          audit(me.email, 'edited member', newEmail, name !== target.full_name ? `name: ${target.full_name} -> ${name}` : undefined);
+          flash = { tone: 'ok', text: `Saved ${name}.${!hasRealEmail(target.email) && hasRealEmail(newEmail) ? ' They have no login yet: use "Set up all their logins" or "Reset to the starting password".' : ''}` };
+        }
+      }
+    }
+  }
+
+  // ---- Fold duplicate accounts into one (members-and-ongoing.sql).
+  if (action === 'merge-people') {
+    const keep = String(form.get('keep') ?? '');
+    const dupes = [...new Set(form.getAll('dupes').map(String))].filter((x) => x && x !== keep);
+    if (!keep || !dupes.length) flash = { tone: 'error', text: 'Choose the account to keep and at least one to merge into it.' };
+    else {
+      const admin = supabaseAdmin();
+      const { data: before } = await admin.from('people').select('id,full_name,email,auth_id').in('id', [keep, ...dupes]);
+      const { data: res, error } = await supabase.rpc('merge_people', { p_keep: keep, p_dupes: dupes });
+      if (error) {
+        flash = { tone: 'error', text: /merge_people|schema cache/.test(error.message) ? 'Run mca-pipeline/members-and-ongoing.sql in Supabase first.' : error.message };
+      } else {
+        // Logins that belonged only to a merged-away account are removed, so the email can't sign in to nothing.
+        const { data: kept } = await admin.from('people').select('full_name,auth_id').eq('id', keep).maybeSingle();
+        for (const b of before ?? []) {
+          if (b.id !== keep && b.auth_id && b.auth_id !== kept?.auth_id) await admin.auth.admin.deleteUser(b.auth_id).catch(() => {});
+        }
+        const names = (before ?? []).filter((b: any) => b.id !== keep).map((b: any) => `${b.full_name} (${hasRealEmail(b.email) ? b.email : 'no email'})`);
+        audit(me.email, 'merged members', kept?.full_name ?? keep, names.join(', '));
+        flash = { tone: 'ok', text: `Merged ${names.length} account${names.length === 1 ? '' : 's'} into ${kept?.full_name ?? 'the kept account'}. Their papers, roles and emails are now on one account.` };
+      }
+    }
+  }
+
   // ---- Accounts (what used to be Manage > Members).
   if (['add-person', 'reset-link', 'reset-default', 'deactivate', 'activate', 'role'].includes(action)) {
     const admin = supabaseAdmin();
@@ -234,11 +297,12 @@ let dbError = '';
 if (supabase) {
   try {
     // Everyone, mentees and members alike (inactive too, for the Revoked filter).
-    const { data: personRows, error: mErr } = await supabaseAdmin()
-      .from('people')
-      .select('id,full_name,email,role,active,auth_id,is_mentee,expertise,open_to_assignment,flag_status,flag_reason')
-      .neq('role', 'viewer')
-      .order('full_name');
+    const PERSON_COLS = 'id,full_name,email,role,active,auth_id,is_mentee,expertise,open_to_assignment,flag_status,flag_reason';
+    let { data: personRows, error: mErr } = await supabaseAdmin()
+      .from('people').select(`${PERSON_COLS},other_emails`).neq('role', 'viewer').order('full_name');
+    if (mErr && /other_emails/.test(mErr.message)) {
+      ({ data: personRows, error: mErr } = await supabaseAdmin().from('people').select(PERSON_COLS).neq('role', 'viewer').order('full_name'));
+    }
     if (mErr) throw mErr;
     everyone = personRows ?? [];
     mentees = everyone.filter((x) => x.is_mentee && x.active);
@@ -498,6 +562,24 @@ const rolesOn = (pid: string) => openProjects.flatMap((p) => {
 const auditRows = listAudit().slice(0, 25);
 const noLoginCount = activePeople.filter((x) => loginOf(x) === 'none').length;
 
+// Possible duplicate accounts: same first and last name (case, spaces, "Dr." and dots ignored).
+const nameKey = (n: string) => {
+  const t = n.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/\bdr\.?\s+/g, '').replace(/[^a-z\s-]/g, ' ').split(/[\s-]+/).filter(Boolean);
+  return t.length ? `${t[0]} ${t[t.length - 1]}` : '';
+};
+const paperCount = (id: string) => rolesOn(id).length;
+const groupsMap = new Map<string, any[]>();
+for (const x of everyone) {
+  const key = nameKey(x.full_name ?? '');
+  if (key) groupsMap.set(key, [...(groupsMap.get(key) ?? []), x]);
+}
+const dupGroups = [...groupsMap.values()].filter((g) => g.length > 1)
+  .map((g) => [...g].sort((a, b) => Number(!!b.auth_id) - Number(!!a.auth_id) || Number(hasRealEmail(b.email)) - Number(hasRealEmail(a.email)) || paperCount(b.id) - paperCount(a.id)));
+// Everyone, small, for the merge dialog's search.
+const mergeJson = JSON.stringify(everyone.map((x) => ({
+  id: x.id, name: x.full_name, email: hasRealEmail(x.email) ? x.email : '', papers: paperCount(x.id), login: !!x.auth_id, active: x.active,
+}))).replace(/</g, '\\u003c');
+
 const TONE_COLOR: Record<string, string> = { available: '#166534', unavailable: '#5b6472', red_flag: '#b06a0a', blacklisted: '#a12a2a' };
 
 const ratingJson = JSON.stringify(Object.fromEntries(
@@ -551,6 +633,23 @@ const ratingJson = JSON.stringify(Object.fromEntries(
               <button type="submit" class="cv-btn cv-btn--sm">Set up {noLoginCount === 1 ? 'their login' : 'all their logins'}</button>
             </form>
           )}
+          {dupGroups.length > 0 && (
+            <details class="mt-dups">
+              <summary><b>{dupGroups.length}</b> name{dupGroups.length === 1 ? '' : 's'} with more than one account, possibly the same person</summary>
+              <ul>
+                {dupGroups.map((g) => (
+                  <li>
+                    <span class="mt-dups__people">
+                      {g.map((x: any) => (
+                        <span class="mt-dups__p"><b>{x.full_name}</b> {hasRealEmail(x.email) ? x.email : 'no email'} · {paperCount(x.id)} paper{paperCount(x.id) === 1 ? '' : 's'}{x.auth_id ? ' · has login' : ''}{!x.active ? ' · access revoked' : ''}</span>
+                      ))}
+                    </span>
+                    <button type="button" class="cv-btn cv-btn--sm" data-pp-merge data-keep={g[0].id} data-group={g.map((x: any) => x.id).join(',')}>Merge…</button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {everyone.length > 0 && (
             <div class="mt-cols" aria-hidden="true"><span>Name</span><span>Role</span><span>Skills</span><span class="r">Papers</span><span class="r">In the lab</span><span>Status</span></div>
           )}
@@ -595,7 +694,7 @@ const ratingJson = JSON.stringify(Object.fromEntries(
                   <div class="mnt-row__body">
                     <div class="pp-body">
                       <dl class="pp-facts">
-                        <div><dt>Email</dt><dd>{hasRealEmail(m.email) ? m.email : 'None on file'}</dd></div>
+                        <div><dt>Email</dt><dd>{hasRealEmail(m.email) ? m.email : 'None on file'}{(m.other_emails ?? []).length > 0 && <small class="pp-other">Also: {(m.other_emails ?? []).join(', ')}</small>}</dd></div>
                         <div><dt>Last sign-in</dt><dd>{lastSignIn(m) ?? 'Never'}</dd></div>
                         <div><dt>Password</dt><dd>{login === 'own' ? 'Their own' : login === 'starting' ? `Starting password: ${START_PW_VALUE}` : login === 'none' ? 'No login yet' : '-'}</dd></div>
                       </dl>
@@ -773,6 +872,8 @@ const ratingJson = JSON.stringify(Object.fromEntries(
                       </details>
                       <hr class="pp-sep" />
                       </>)}
+                      <button type="button" class="mnt-menu__item" data-pp-edit data-id={m.id} data-name={m.full_name} data-email={hasRealEmail(m.email) ? m.email : ''} data-other={(m.other_emails ?? []).join('\n')}>{hasRealEmail(m.email) ? 'Edit name & emails' : 'Add email / edit name'}</button>
+                      <button type="button" class="mnt-menu__item" data-pp-merge data-keep={m.id}>Merge with another account…</button>
                       <form method="post" class="pp-acct">
                         <input type="hidden" name="personId" value={m.id} />
                         {hasRealEmail(m.email) && m.active && <button class="mnt-menu__item" type="submit" name="action" value="reset-link">Email a password reset link</button>}
@@ -823,6 +924,52 @@ const ratingJson = JSON.stringify(Object.fromEntries(
             </div>
           </form>
         </dialog>
+
+        <dialog class="cv-dialog" data-pe-dialog aria-labelledby="pe-dlg-title">
+          <form method="post">
+            <input type="hidden" name="action" value="edit-person" />
+            <input type="hidden" name="personId" data-pe-id />
+            <div class="cv-dialog__head">
+              <div>
+                <h2 class="cv-dialog__title" id="pe-dlg-title">Name and emails</h2>
+                <p class="cv-dialog__sub">The main email is the one they sign in with. Extra emails are kept with the account (old addresses, a work address).</p>
+              </div>
+              <button type="button" class="cv-ib" data-pe-close aria-label="Close"><Fragment set:html={icon('x')} /></button>
+            </div>
+            <div class="cv-dialog__body">
+              <label class="cv-field"><span>Name</span><input name="name" required maxlength="120" data-pe-name /></label>
+              <label class="cv-field"><span>Main email</span><input name="email" type="email" maxlength="200" placeholder="name@example.com" data-pe-email /></label>
+              <label class="cv-field"><span>Extra emails <small>optional, one per line</small></span><textarea name="other_emails" rows="3" data-pe-other></textarea></label>
+            </div>
+            <div class="cv-dialog__foot">
+              <button type="button" class="cv-btn" data-pe-close>Cancel</button>
+              <button type="submit" class="cv-btn cv-btn--pri">Save</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog class="cv-dialog pm-dialog" data-pm-dialog aria-labelledby="pm-dlg-title">
+          <form method="post" data-pm-form>
+            <input type="hidden" name="action" value="merge-people" />
+            <div class="cv-dialog__head">
+              <div>
+                <h2 class="cv-dialog__title" id="pm-dlg-title">Merge accounts</h2>
+                <p class="cv-dialog__sub">Pick the account to keep, and tick the ones that are the same person. Their papers, roles, reviews and emails move to the kept account, then the others are removed. This cannot be undone.</p>
+              </div>
+              <button type="button" class="cv-ib" data-pm-close aria-label="Close"><Fragment set:html={icon('x')} /></button>
+            </div>
+            <div class="cv-dialog__body">
+              <input type="search" class="pm-search" placeholder="Find another account by name or email" data-pm-search autocomplete="off" />
+              <div class="pm-head"><span>Keep</span><span>Merge in</span><span>Account</span></div>
+              <ul class="pm-list" data-pm-list></ul>
+            </div>
+            <div class="cv-dialog__foot">
+              <button type="button" class="cv-btn" data-pm-close>Cancel</button>
+              <button type="submit" class="cv-btn cv-btn--pri" data-pm-go disabled>Merge</button>
+            </div>
+          </form>
+        </dialog>
+        <script type="application/json" id="pm-people" set:html={mergeJson}></script>
 
         <section class="hq" data-mnt-view="help" data-hq hidden aria-label="Help requests">
           {!helpReady && <p class="cv-flash">Help requests switch on once add-help-and-learning.sql is run in Supabase.</p>}
@@ -1697,6 +1844,77 @@ const ratingJson = JSON.stringify(Object.fromEntries(
   ppDlg?.querySelectorAll('[data-pp-close]').forEach((b) => b.addEventListener('click', () => ppDlg.close()));
   document.querySelectorAll<HTMLButtonElement>('[data-pp-confirm]').forEach((b) =>
     b.addEventListener('click', (e) => { if (!confirm(b.dataset.ppConfirm ?? 'Are you sure?')) e.preventDefault(); }));
+
+  // Name and emails.
+  const peDlg = document.querySelector<HTMLDialogElement>('[data-pe-dialog]');
+  peDlg?.querySelectorAll('[data-pe-close]').forEach((b) => b.addEventListener('click', () => peDlg.close()));
+  document.querySelectorAll<HTMLButtonElement>('[data-pp-edit]').forEach((b) => b.addEventListener('click', () => {
+    if (!peDlg) return;
+    peDlg.querySelector<HTMLInputElement>('[data-pe-id]')!.value = b.dataset.id ?? '';
+    peDlg.querySelector<HTMLInputElement>('[data-pe-name]')!.value = b.dataset.name ?? '';
+    peDlg.querySelector<HTMLInputElement>('[data-pe-email]')!.value = b.dataset.email ?? '';
+    peDlg.querySelector<HTMLTextAreaElement>('[data-pe-other]')!.value = b.dataset.other ?? '';
+    b.closest('details')?.removeAttribute('open');
+    peDlg.showModal();
+  }));
+
+  // Merge: one account to keep (radio), others to fold into it (ticks).
+  type P = { id: string; name: string; email: string; papers: number; login: boolean; active: boolean };
+  const pmDlg = document.querySelector<HTMLDialogElement>('[data-pm-dialog]');
+  const people: P[] = JSON.parse(document.getElementById('pm-people')?.textContent || '[]');
+  const byId = new Map(people.map((x) => [x.id, x]));
+  if (pmDlg) {
+    const list = pmDlg.querySelector<HTMLUListElement>('[data-pm-list]')!;
+    const search = pmDlg.querySelector<HTMLInputElement>('[data-pm-search]')!;
+    const go = pmDlg.querySelector<HTMLButtonElement>('[data-pm-go]')!;
+    let shown: string[] = [];
+    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const state = { keep: '', dupes: new Set<string>() };
+    function render() {
+      list.innerHTML = shown.map((id) => {
+        const x = byId.get(id); if (!x) return '';
+        const meta = `${x.email || 'no email'} · ${x.papers} paper${x.papers === 1 ? '' : 's'}${x.login ? ' · has login' : ''}${x.active ? '' : ' · access revoked'}`;
+        return `<li class="${state.keep === id ? 'is-keep' : state.dupes.has(id) ? 'is-dupe' : ''}">
+          <input type="radio" name="keep" value="${id}" ${state.keep === id ? 'checked' : ''} aria-label="Keep ${esc(x.name)}" />
+          <input type="checkbox" name="dupes" value="${id}" ${state.dupes.has(id) ? 'checked' : ''} ${state.keep === id ? 'disabled' : ''} aria-label="Merge ${esc(x.name)} in" />
+          <span><b>${esc(x.name)}</b><small>${esc(meta)}</small></span></li>`;
+      }).join('');
+      go.disabled = !state.keep || state.dupes.size === 0;
+      const k = byId.get(state.keep);
+      go.textContent = state.dupes.size ? `Merge ${state.dupes.size} into ${k?.name ?? ''}` : 'Merge';
+    }
+    list.addEventListener('change', (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.name === 'keep') { state.keep = t.value; state.dupes.delete(t.value); }
+      if (t.name === 'dupes') { t.checked ? state.dupes.add(t.value) : state.dupes.delete(t.value); }
+      render();
+    });
+    search.addEventListener('input', () => {
+      const q = search.value.trim().toLowerCase();
+      const base = new Set([state.keep, ...state.dupes]);
+      const hits = q.length < 2 ? [] : people.filter((x) => !base.has(x.id) && (`${x.name} ${x.email}`.toLowerCase().includes(q))).slice(0, 12).map((x) => x.id);
+      shown = [...base].filter(Boolean).concat(hits);
+      render();
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-pp-merge]').forEach((b) => b.addEventListener('click', () => {
+      const group = (b.dataset.group ?? '').split(',').filter(Boolean);
+      state.keep = b.dataset.keep ?? '';
+      state.dupes = new Set(group.filter((x) => x !== state.keep));
+      shown = group.length ? group : [state.keep];
+      search.value = '';
+      search.placeholder = group.length ? 'Find another account to add' : 'Find the other account by name or email';
+      b.closest('details.mnt-menu')?.removeAttribute('open');
+      render();
+      pmDlg.showModal();
+      if (!group.length) search.focus();
+    }));
+    pmDlg.querySelectorAll('[data-pm-close]').forEach((b) => b.addEventListener('click', () => pmDlg.close()));
+    pmDlg.querySelector('[data-pm-form]')?.addEventListener('submit', (e) => {
+      const k = byId.get(state.keep);
+      const names = [...state.dupes].map((id) => byId.get(id)?.name).join(', ');
+      if (!confirm(`Merge ${names} into ${k?.name}? Their papers and emails move to ${k?.name}, and the other accounts are removed. This cannot be undone.`)) e.preventDefault();
+    });
+  }
 </script>
 
 <style>
@@ -2229,6 +2447,24 @@ const ratingJson = JSON.stringify(Object.fromEntries(
   .mt .pcard { background: var(--cv-bg); border: 1px solid var(--cv-line); border-radius: 10px; box-shadow: none; }
   .mt .mnt-menu__panel { border-radius: 10px; border: 1px solid var(--cv-line); background: var(--cv-bg, #fff); box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14); }
   .mt-pw { font-size: 0.75rem; font-weight: 600; color: #8a5a00; padding-left: 17px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
+  .pp-other { display: block; margin-top: 2px; font-size: 0.8rem; color: var(--text-muted); }
+  .mt-dups { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--cv-line); border-radius: 8px; background: var(--cv-bg, #fff); font-size: 0.875rem; }
+  .mt-dups > summary { cursor: pointer; }
+  .mt-dups ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+  .mt-dups li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--cv-line); }
+  .mt-dups__people { display: grid; gap: 2px; min-width: 0; }
+  .mt-dups__p { font-size: 0.82rem; color: var(--text-muted); overflow-wrap: anywhere; }
+  .mt-dups__p b { color: var(--cv-ink); }
+  .pm-dialog { width: min(600px, calc(100vw - 32px)); }
+  .pm-search { width: 100%; padding: 9px 12px; border: 1px solid var(--cv-line); border-radius: 8px; background: var(--cv-bg); font: inherit; font-size: 0.9rem; color: var(--cv-ink); }
+  .pm-head { display: grid; grid-template-columns: 44px 72px 1fr; margin: 12px 0 4px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+  .pm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 46vh; overflow-y: auto; }
+  .pm-list li { display: grid; grid-template-columns: 44px 72px 1fr; align-items: center; padding: 8px 0; border-top: 1px solid var(--cv-line); }
+  .pm-list li.is-keep { background: color-mix(in srgb, #166534 7%, transparent); }
+  .pm-list li.is-dupe { background: color-mix(in srgb, #a12a2a 6%, transparent); }
+  .pm-list input { width: 17px; height: 17px; margin: 0 0 0 10px; }
+  .pm-list span { display: grid; min-width: 0; }
+  .pm-list small { font-size: 0.8rem; color: var(--text-muted); overflow-wrap: anywhere; }
   .mt-nologin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--cv-line); border-radius: 8px; background: var(--cv-bg, #fff); font-size: 0.875rem; }
   .mt-nologin b { font-weight: 700; }
   @media (max-width: 900px) {

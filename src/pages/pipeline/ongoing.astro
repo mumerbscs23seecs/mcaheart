@@ -9,12 +9,41 @@ import CalmDock from '../../components/calm/CalmDock.astro';
 import { scopeProjects } from '../../lib/pipeline-scope';
 import { stagesFor } from '../../lib/lifecycle.mjs';
 import { drawerInfo, stageColor, fmtDate } from '../../lib/calm';
+import PeoplePicker from '../../components/PeoplePicker.astro';
+import { STUDY_TYPES } from '../../lib/lifecycle.mjs';
 
 export const prerender = false;
 const { supabase, person } = Astro.locals;
 const isAdmin = person.role === 'admin';
 
 const showParked = Astro.url.searchParams.get('parked') === '1';
+
+// Admins can add a paper straight into Ongoing, optionally linked to a conference
+// it was (or still is) at, with that entry's status (members-and-ongoing.sql).
+if (isAdmin && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  if (String(form.get('action') ?? '') === 'add-paper') {
+    const title = String(form.get('title') ?? '').trim();
+    const studyType = String(form.get('study_type') ?? '');
+    if (!title || !studyType) return Astro.redirect(`/pipeline/ongoing?err=${encodeURIComponent('Title and study type are both required.')}`);
+    const conference = String(form.get('conference') ?? '').trim() || null;
+    const { error } = await supabase.rpc('create_project_in_ongoing', {
+      p_title: title,
+      p_study_type: studyType,
+      p_lead_id: String(form.get('lead_id') ?? '').trim() || null,
+      p_analyst_id: String(form.get('analyst_id') ?? '').trim() || null,
+      p_stage: String(form.get('stage') ?? 'ms_1_4'),
+      p_conference: conference,
+      p_conf_status: conference ? String(form.get('conf_status') ?? 'submitted') : null,
+    });
+    const msg = error
+      ? `err=${encodeURIComponent(/create_project_in_ongoing|schema cache/.test(error.message) ? 'Run mca-pipeline/members-and-ongoing.sql in Supabase first.' : error.message)}`
+      : `ok=${encodeURIComponent(`Added "${title}" to Ongoing${conference ? `, linked to ${conference}` : ''}.`)}`;
+    return Astro.redirect(`/pipeline/ongoing?${msg}`);
+  }
+}
+const { data: roster } = isAdmin ? await supabase.from('people').select('id,full_name').eq('active', true).order('full_name') : { data: [] };
+const { data: confList } = isAdmin ? await supabase.from('conferences').select('name,abstract_deadline').order('abstract_deadline', { ascending: false }) : { data: [] };
 
 let query = supabase
   .from('project_list')
@@ -77,6 +106,45 @@ const chips = stagesFor('manuscript').map((s: any) => ({
           onchange={`location.href = this.checked ? '?parked=1' : location.pathname`} />
         Show parked
       </label>
+      {isAdmin && (
+        <details class="og-add">
+          <summary>+ Add a paper</summary>
+          <div class="og-add__panel">
+            <p class="og-add__hint">Adds the paper straight to Ongoing. If it was at a conference, link it so its history shows there too.</p>
+            <form method="post" class="pl-mini pl-mini--col">
+              <input type="hidden" name="action" value="add-paper" />
+              <label class="pl-field"><span>Title</span><input name="title" required placeholder="Paper title" /></label>
+              <label class="pl-field"><span>Study type</span>
+                <select name="study_type" required>
+                  <option value="" selected disabled>Choose one</option>
+                  {STUDY_TYPES.map((t) => <option value={t}>{t}</option>)}
+                </select>
+              </label>
+              <label class="pl-field"><span>Manuscript stage</span>
+                <select name="stage">
+                  {stagesFor('manuscript').map((st: any) => <option value={st.code}>{st.label}</option>)}
+                </select>
+              </label>
+              <PeoplePicker name="lead_id" label="Lead (optional)" roster={roster ?? []} />
+              <PeoplePicker name="analyst_id" label="Analyst (optional)" roster={roster ?? []} />
+              <div class="og-add__conf">
+                <label class="pl-field"><span>Conference (optional)</span>
+                  <select name="conference">
+                    <option value="">Not linked</option>
+                    {(confList ?? []).map((c: any) => <option value={c.name}>{c.name}</option>)}
+                  </select>
+                </label>
+                <label class="pl-field"><span>Status there</span>
+                  <select name="conf_status">
+                    {stagesFor('conference').map((st: any) => <option value={st.code} selected={st.code === 'submitted'}>{st.label}</option>)}
+                  </select>
+                </label>
+              </div>
+              <button class="pl-btn" type="submit">Add paper</button>
+            </form>
+          </div>
+        </details>
+      )}
     </CalmBar>
     {error && <p class="pl-flash pl-flash--err">{error.message}</p>}
     <CalmFilters items={chips} total={list.length} oneLine />
@@ -135,7 +203,31 @@ const chips = stagesFor('manuscript').map((s: any) => ({
   <CalmDock />
 </PipelineLayout>
 
+<script>
+  // "+ Add a paper" closes when you click outside it or press Escape.
+  const ogAdd = document.querySelector<HTMLDetailsElement>('.og-add');
+  document.addEventListener('click', (e) => { if (ogAdd?.open && !ogAdd.contains(e.target as Node)) ogAdd.open = false; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ogAdd?.open) ogAdd.open = false; });
+</script>
+
 <style>
+  .og-add { position: relative; }
+  .og-add > summary {
+    display: inline-flex; align-items: center; height: 40px; padding: 0 14px; list-style: none; cursor: pointer;
+    border: 1px solid var(--cv-accent, #1f4e79); border-radius: 8px; background: var(--cv-accent, #1f4e79);
+    font-size: 0.85rem; font-weight: 700; color: #fff; white-space: nowrap;
+  }
+  .og-add > summary::-webkit-details-marker { display: none; }
+  .og-add__panel {
+    position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; width: min(400px, calc(100vw - 32px));
+    padding: 16px; background: var(--cv-bg, #fff); border: 1px solid var(--cv-line, #dfe5ec); border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+  }
+  .og-add__panel .pl-mini--col { margin: 0; max-width: none; }
+  .og-add__hint { margin: 0 0 10px; font-size: 0.8rem; color: var(--text-muted); }
+  .og-add__conf { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .og-add__conf .pl-field { margin: 0; }
+  .og-add__panel .pl-btn { width: 100%; justify-content: center; border-radius: 8px; background: var(--cv-accent, #1f4e79); border-color: var(--cv-accent, #1f4e79); text-transform: none; letter-spacing: 0; }
   /* A paper's conferences, before its details: small badges coloured by result
      (green accepted, red rejected, blue in progress, grey not sent). */
   .og-tag {

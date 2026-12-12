@@ -75,6 +75,21 @@ if (Astro.request.method === 'POST') {
       }
       return errs.length ? backTo('err', [...new Set(errs)].join(' ')) : backTo('ok', `Status set for ${ids.length} paper${ids.length === 1 ? '' : 's'}.`);
     }
+    if (op === 'manuscript') {
+      // Finished at the conference: start the manuscript (the paper moves to Ongoing; this entry keeps its status).
+      const { data: rowsMs } = await supabase.from('conference_attempts').select('project_id').in('id', ids);
+      const projectIds = [...new Set((rowsMs ?? []).map((r: any) => r.project_id))];
+      const { data: phases } = projectIds.length ? await supabase.from('projects').select('id,phase').in('id', projectIds) : { data: [] };
+      let moved = 0; const errs: string[] = [];
+      for (const pr of phases ?? []) {
+        if (pr.phase !== 'conference') continue;
+        const { error } = await supabase.rpc('gate2_proceed', { p_project: pr.id, p_proceed: true, p_archive_reason: null });
+        if (error) errs.push(error.message); else moved++;
+      }
+      const skipped = projectIds.length - moved - errs.length;
+      return errs.length ? backTo('err', [...new Set(errs)].join(' '))
+        : backTo('ok', `${moved} paper${moved === 1 ? '' : 's'} moved to Ongoing.${skipped ? ` ${skipped} already ${skipped === 1 ? 'was' : 'were'} in Ongoing or later.` : ''}`);
+    }
     if (op === 'remove') {
       const { data, error } = await supabase.rpc('remove_from_conference', { p_attempts: ids });
       if (error) return backTo('err', needsSql(error.message));
@@ -368,6 +383,7 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
         </select>
         <button type="submit" class="cs-btn" name="op" value="status">Apply</button>
       </span>
+      <button type="submit" class="cs-btn" name="op" value="manuscript">Start manuscript (to Ongoing)</button>
       <button type="submit" class="cs-btn" name="op" value="remove">Remove from {conf.name}</button>
       <button type="submit" class="cs-btn cs-btn--danger" name="op" value="delete">Delete papers</button>
       <button type="button" class="cs-link" data-cs-clear>Clear</button>
@@ -508,6 +524,7 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
       const ask: Record<string, string> = {
         move: `Move ${n} paper${n === 1 ? '' : 's'} to ${conf}? Each stays here marked "Not sent" (or keeps Accepted / Rejected).`,
         status: `Set ${n} paper${n === 1 ? '' : 's'} to "${status.selectedOptions[0]?.text ?? ''}"?`,
+        manuscript: `Start the manuscript for ${n} paper${n === 1 ? '' : 's'}? They move to Ongoing and stay here with their conference status.`,
         remove: `Remove ${n} paper${n === 1 ? '' : 's'} from this conference? The papers themselves are kept.`,
         delete: `Delete ${n} paper${n === 1 ? '' : 's'} completely? They can be restored from Admin > Deleted for 60 days.`,
       };
