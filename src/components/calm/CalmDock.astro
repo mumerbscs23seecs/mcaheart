@@ -31,6 +31,7 @@ function applyFilter() {
     const okQ = !q || (tr.dataset.cvText || tr.textContent || '').toLowerCase().includes(q);
     tr.hidden = !(okF && okQ);
   });
+  document.dispatchEvent(new CustomEvent('cv:filter'));
 }
 $('[data-cv-q]')?.addEventListener('input', applyFilter);
 // A search started elsewhere (the dashboard's search box) arrives as ?q=.
@@ -149,7 +150,7 @@ $('[data-cv-filters]')?.addEventListener('click', (e) => {
       b.type = 'button'; b.setAttribute('aria-label', label); b.title = label + (step < 0 ? ' (\u2190)' : ' (\u2192)');
       const target = visible[at + step];
       if (!target) b.disabled = true;
-      else b.onclick = () => { const ta = target.querySelector('td.t > a'); if (ta) open(target, ta); };
+      else b.onclick = () => { const ta = target.querySelector('td.t > a, .cv-pick a'); if (ta) open(target, ta); };
       nav.append(b);
     });
     if (visible.length > 1) {
@@ -274,7 +275,7 @@ $('[data-cv-filters]')?.addEventListener('click', (e) => {
 
   // Capture phase, so the older slide-in panel never sees this click.
   document.addEventListener('click', (e) => {
-    const a = e.target.closest && e.target.closest('.cv-table td.t > a');
+    const a = e.target.closest && e.target.closest('.cv-table :is(td.t > a, .cv-pick a)');
     if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault(); e.stopPropagation();
     open(a.closest('tr'), a);

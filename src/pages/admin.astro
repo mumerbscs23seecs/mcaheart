@@ -314,7 +314,6 @@ const STAT_EDIT = { total: totalDisplay, active: activeDisplay, published: publi
 ---
 
 <AppLayout title="Dashboard" user={me} active="dashboard">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather+Sans:wght@500;700;800&display=swap" />
   <div class="dash">
     {flash && (
       <div class:list={['dash-flash', `dash-flash--${flash.tone}`]} role="status"><p>{flash.text}</p></div>

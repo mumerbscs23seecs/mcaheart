@@ -64,6 +64,18 @@ html:not([data-theme='dark']) body.app { background: #fff; }
 .app .app__shell { max-width: 1240px; }
 .app .app__heading { font-size: 2rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.1; color: var(--text-strong); margin-bottom: 24px; }
 
+/* Lists that should start high on the screen: title and its tools on one line. */
+.app .app__main:has(.adm-top) { padding-top: 28px; }
+.adm-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; margin-bottom: 14px; }
+.app .adm-top .app__heading { margin: 0; font-size: 1.625rem; white-space: nowrap; }
+.adm-top__n { margin: 0; font-size: 0.875rem; color: var(--text-muted); }
+.adm-top__n b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) {
+  .app .app__main:has(.adm-top) { padding-top: 18px; }
+  .adm-top { margin-bottom: 10px; }
+  .app .adm-top .app__heading { font-size: 1.5rem; }
+}
+
 /* No tracked capitals anywhere in the page body: labels read in sentence case. */
 .app__main :is(*, *::before, *::after) { text-transform: none !important; letter-spacing: normal !important; }
 .app__main :is(h1, h2, h3) { letter-spacing: -0.01em !important; }

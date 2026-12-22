@@ -32,7 +32,7 @@ const { name, label, roster, selected } = Astro.props;
     <input type="text" class="tpick__input" autocomplete="off" placeholder="Type a name…" data-tpick-input />
   </label>
   <ul class="tpick__menu" data-tpick-menu hidden></ul>
-  <script type="application/json" data-tpick-roster set:html={JSON.stringify(roster)} />
+  <script type="application/json" data-tpick-roster set:html={JSON.stringify(roster).replace(/</g, '\\u003c')} />
 </div>
 
 <style is:global>

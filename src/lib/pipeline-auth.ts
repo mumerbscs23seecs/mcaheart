@@ -38,13 +38,23 @@ export interface PipelineSession {
 const PERSON_CACHE_TTL_MS = 20_000;
 const personCache = new Map<string, { person: Person; expiresAt: number }>();
 
+/** The middleware and the page both ask who is signed in: check once per request. */
+const requestSessions = new WeakMap<Request, Promise<PipelineSession | null>>();
+
 /** Resolve the current pipeline user, or null. Links auth_id on first sign-in. */
-export async function getPipelineSession(
+export function getPipelineSession(
   request: Request,
   cookies: AstroCookies,
   /** Pass the client that just signed in - its session isn't in the request cookies yet. */
   client?: SupabaseClient,
 ): Promise<PipelineSession | null> {
+  if (client) return resolveSession(request, cookies, client);
+  let session = requestSessions.get(request);
+  if (!session) requestSessions.set(request, (session = resolveSession(request, cookies)));
+  return session;
+}
+
+async function resolveSession(request: Request, cookies: AstroCookies, client?: SupabaseClient): Promise<PipelineSession | null> {
   const supabase = client ?? supabaseForRequest(request, cookies);
   const {
     data: { user },

@@ -10,15 +10,14 @@ import { scopeProjects } from '../../lib/pipeline-scope';
 import { stagesFor } from '../../lib/lifecycle.mjs';
 import { journalHrefFn } from '../../lib/journals';
 import { drawerInfo, stageColor } from '../../lib/calm';
-import PeoplePicker from '../../components/PeoplePicker.astro';
+import CalmAddPaper from '../../components/calm/CalmAddPaper.astro';
 import { fellowsFor, sortByFellow, FELLOWS } from '../../lib/research-fellow';
-import { STUDY_TYPES } from '../../lib/lifecycle.mjs';
 
 export const prerender = false;
 const { supabase, person } = Astro.locals;
 const isAdmin = person.role === 'admin';
 
-// Coordinators can add a paper straight onto Submissions.
+// Admins can add a paper straight onto Submissions.
 if (isAdmin && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   if (String(form.get('action') ?? '') === 'add-paper') {
@@ -41,10 +40,6 @@ if (isAdmin && Astro.request.method === 'POST') {
     return Astro.redirect(`/pipeline/submissions?${msg}`);
   }
 }
-const { data: people } = isAdmin
-  ? await supabase.from('people').select('id,full_name').eq('active', true).order('full_name')
-  : { data: [] };
-
 let query = supabase
   .from('project_list')
   .select('id,ref,title,full_title,phase,stage,stage_label,lead_name,current_journal,journals_tried,revision_round,open_journal_attempt_id,days_in_stage,created_at,stage_changed_at,archived_at,submission_order,analyst_name,study_type,current_conference')
@@ -59,19 +54,22 @@ let query = supabase
 if (isAdmin) query = query.neq('stage', 'published');
 if (!isAdmin) query = scopeProjects(query, person);
 
-const { data: rows, error } = await query;
+const [{ data: rows, error }, { data: people }, journalSiteHref] = await Promise.all([
+  query,
+  isAdmin ? supabase.from('people').select('id,full_name').eq('active', true).order('full_name') : { data: [] },
+  journalHrefFn(),
+]);
+const attemptIds = (rows ?? []).map((p: any) => p.open_journal_attempt_id).filter(Boolean);
+const [fellows, { data: attempts }] = await Promise.all([
+  fellowsFor((rows ?? []).map((p: any) => p.id)),
+  attemptIds.length ? supabase.from('journal_attempts').select('id,portal_url').in('id', attemptIds) : { data: [] },
+]);
 // Burhan's papers first, then Jawad's (no divider) - see research-fellow.ts.
-const fellows = await fellowsFor((rows ?? []).map((p: any) => p.id));
 const list = sortByFellow((rows ?? []) as any[], fellows);
 
 // "Open journal site": the attempt's own portal link, then the lab's list of
 // submission links (src/lib/journal-links.ts), then a web search.
-const attemptIds = list.map((p: any) => p.open_journal_attempt_id).filter(Boolean);
-const { data: attempts } = attemptIds.length
-  ? await supabase.from('journal_attempts').select('id,portal_url').in('id', attemptIds)
-  : { data: [] };
 const portal = new Map((attempts ?? []).map((a: any) => [a.id, a.portal_url]));
-const journalSiteHref = await journalHrefFn();
 const journalHref = (p: any) => journalSiteHref(p.current_journal, portal.get(p.open_journal_attempt_id));
 
 const chips = stagesFor('journal').map((s: any) => ({
@@ -83,42 +81,18 @@ const chips = stagesFor('journal').map((s: any) => ({
 
 <PipelineLayout title="Submissions" active="submissions" journals>
   <div class="cv">
-    <CalmBar title="Submissions" count={list.length} />
-    {isAdmin && (
-        <details class="pl-inline-details" style="margin:0 0 18px">
-          <summary>+ Add a paper</summary>
-          <p class="pl-muted" style="padding:10px 0 0; font-size:.85rem">
-            Adds the paper straight to Submissions. With a journal it starts as "Submitted/With editor"; without one, "Submission awaited".
-          </p>
-          <form method="post" class="pl-mini pl-mini--col" style="margin-top:10px">
-            <input type="hidden" name="action" value="add-paper" />
-            <label class="pl-field">
-              <span>Title</span>
-              <input name="title" required placeholder="Paper title" />
+    <CalmBar title="Submissions" count={list.length}>
+      {isAdmin && (
+        <CalmAddPaper sub='Goes straight to Submissions: "With editor" if you name a journal, "Submission awaited" if not.' roster={people ?? []}>
+          <div class="cv-row2">
+            <label class="cv-field"><span>Journal (optional)</span><input name="journal" placeholder="Journal name" list="pl-journal-options" autocomplete="off" /></label>
+            <label class="cv-field"><span>Research fellow</span>
+              <select name="fellow">{FELLOWS.map((f) => <option value={f.key}>{f.label}</option>)}</select>
             </label>
-            <label class="pl-field">
-              <span>Study type</span>
-              <select name="study_type" required>
-                <option value="" selected disabled>Choose one</option>
-                {STUDY_TYPES.map((t) => <option value={t}>{t}</option>)}
-              </select>
-            </label>
-            <PeoplePicker name="lead_id" label="Lead (optional)" roster={people ?? []} />
-            <PeoplePicker name="analyst_id" label="Analyst (optional)" roster={people ?? []} />
-            <label class="pl-field">
-              <span>Journal (optional)</span>
-              <input name="journal" placeholder="Journal name" list="pl-journal-options" autocomplete="off" />
-            </label>
-            <label class="pl-field">
-              <span>Research fellow</span>
-              <select name="fellow">
-                {FELLOWS.map((f) => <option value={f.key}>{f.label}</option>)}
-              </select>
-            </label>
-            <button class="pl-btn" type="submit">Add paper</button>
-          </form>
-        </details>
-    )}
+          </div>
+        </CalmAddPaper>
+      )}
+    </CalmBar>
     {error && <p class="pl-flash pl-flash--err">{error.message}</p>}
     <CalmFilters items={chips} total={list.length} />
 

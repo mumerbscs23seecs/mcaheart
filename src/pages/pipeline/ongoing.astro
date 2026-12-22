@@ -6,11 +6,13 @@ import CalmFilters from '../../components/calm/CalmFilters.astro';
 import CalmActions from '../../components/calm/CalmActions.astro';
 import CalmStatus from '../../components/calm/CalmStatus.astro';
 import CalmDock from '../../components/calm/CalmDock.astro';
+import CalmAddPaper from '../../components/calm/CalmAddPaper.astro';
+import CalmSelectBar from '../../components/calm/CalmSelectBar.astro';
 import { scopeProjects } from '../../lib/pipeline-scope';
 import { stagesFor } from '../../lib/lifecycle.mjs';
-import { drawerInfo, stageColor, fmtDate } from '../../lib/calm';
-import PeoplePicker from '../../components/PeoplePicker.astro';
-import { STUDY_TYPES } from '../../lib/lifecycle.mjs';
+import { drawerInfo, stageColor, fmtDate, icon } from '../../lib/calm';
+import { papers, tickedIds, eachPaper, bulkResult } from '../../lib/bulk';
+import { isDocLink, DOC_LINK_HINT } from '../../lib/doc-links';
 
 export const prerender = false;
 const { supabase, person } = Astro.locals;
@@ -41,13 +43,61 @@ if (isAdmin && Astro.request.method === 'POST') {
       : `ok=${encodeURIComponent(`Added "${title}" to Ongoing${conference ? `, linked to ${conference}` : ''}.`)}`;
     return Astro.redirect(`/pipeline/ongoing?${msg}`);
   }
-}
-const { data: roster } = isAdmin ? await supabase.from('people').select('id,full_name').eq('active', true).order('full_name') : { data: [] };
-const { data: confList } = isAdmin ? await supabase.from('conferences').select('name,abstract_deadline').order('abstract_deadline', { ascending: false }) : { data: [] };
 
+  // Many ticked papers at once. Nothing here sends an email.
+  if (String(form.get('action') ?? '') === 'bulk') {
+    const op = String(form.get('op') ?? '');
+    const value = String(form.get('value') ?? '');
+    const ids = tickedIds(form);
+    const back = (kind: 'ok' | 'err', msg: string) => Astro.redirect(`/pipeline/ongoing?${showParked ? 'parked=1&' : ''}${kind}=${encodeURIComponent(msg)}`);
+    const finish = (did: string, r: { done: number; errors: string[] }) => {
+      const { kind, text } = bulkResult(did, r);
+      return back(kind, text);
+    };
+    if (!ids.length) return back('err', 'Tick at least one paper first.');
+
+    const { data: found } = await supabase.from('projects').select('id,ref').in('id', ids);
+    const ref = new Map((found ?? []).map((r: any) => [r.id, r.ref]));
+    const call = async (fn: string, id: string, args: Record<string, unknown>) => {
+      const { error } = await supabase.rpc(fn, { p_project: id, ...args });
+      return error ? `${ref.get(id) ?? 'A paper'}: ${error.message}` : null;
+    };
+
+    if (op === 'status') {
+      if (!stagesFor('manuscript').some((st: any) => st.code === value)) return back('err', 'Choose a status.');
+      const r = await eachPaper(ids, (id) => call('advance_stage', id, { p_stage: value }));
+      return finish(`Status set for ${papers(r.done)}`, r);
+    }
+    if (op === 'conference') {
+      if (!value) return back('err', 'Choose a conference.');
+      const r = await eachPaper(ids, (id) => call('gate1_send_to_conference', id, { p_conference: value, p_recycled_from: null }));
+      return finish(`${papers(r.done)} added to ${value}, still in Ongoing`, r);
+    }
+    if (op === 'journal') {
+      // One journal per paper; the database checks the stage and the manuscript link.
+      const r = await eachPaper(ids, async (id) => {
+        const journal = String(form.get(`journal-${id}`) ?? '').trim();
+        const url = String(form.get(`url-${id}`) ?? '').trim();
+        if (!journal) return `${ref.get(id) ?? 'A paper'}: no journal name.`;
+        if (url && !isDocLink(url)) return `${ref.get(id) ?? 'A paper'}: ${DOC_LINK_HINT}`;
+        return call('gate3_submit_to_journal', id, { p_journal: journal, p_url: url || null });
+      });
+      return finish(`${papers(r.done)} moved to Submissions`, r);
+    }
+    if (op === 'back') {
+      const r = await eachPaper(ids, (id) => call('undo_manuscript_start', id, {}));
+      return finish(`${papers(r.done)} moved back to Conferences`, r);
+    }
+    if (op === 'delete') {
+      const r = await eachPaper(ids, (id) => call('set_project_deleted', id, { p_deleted: true, p_reason: 'Deleted from Ongoing' }));
+      return finish(`Deleted ${papers(r.done)}. They can be restored from Manage > Deleted for 60 days`, r);
+    }
+    return back('err', 'Unknown action.');
+  }
+}
 let query = supabase
   .from('project_list')
-  .select('id,ref,title,full_title,phase,stage,stage_label,lead_name,analyst_name,current_conference,days_in_stage,days_overdue,parked,ms_version,created_at,stage_changed_at,archived_at,submission_order,study_type,current_journal')
+  .select('id,ref,title,full_title,phase,stage,stage_label,lead_name,analyst_name,current_conference,days_in_stage,days_overdue,parked,ms_version,created_at,stage_changed_at,archived_at,submission_order,study_type,current_journal,manuscript_url')
   .eq('phase', 'manuscript')
   .is('archived_at', null)
   .is('hidden_at', null)
@@ -57,7 +107,11 @@ let query = supabase
 if (!showParked) query = query.eq('parked', false);
 if (!isAdmin) query = scopeProjects(query, person);
 
-const { data: rows, error } = await query;
+const [{ data: rows, error }, { data: roster }, { data: confList }] = await Promise.all([
+  query,
+  isAdmin ? supabase.from('people').select('id,full_name').eq('active', true).order('full_name') : { data: [] },
+  isAdmin ? supabase.from('conferences').select('name,abstract_deadline').order('abstract_deadline', { ascending: false }) : { data: [] },
+]);
 const list = rows ?? [];
 
 // Each paper's conference trail, oldest first: "ACC 2026 Rejected → TCT 2027 Submitted".
@@ -81,6 +135,12 @@ for (const r of trailRows) {
   trail.set(r.project_id, [...(trail.get(r.project_id) ?? []), { name: r.conference?.name ?? 'Conference', label, tone }]);
 }
 
+const today = new Date().toISOString().slice(0, 10);
+const upcomingConfs = (confList ?? []).filter((c: any) => c.abstract_deadline >= today).sort((a: any, b: any) => a.abstract_deadline.localeCompare(b.abstract_deadline));
+const pastConfs = (confList ?? []).filter((c: any) => c.abstract_deadline < today);
+// A paper can go to a journal from 5/6 on (the same rule the database applies).
+const READY_FOR_JOURNAL = ['ms_5_review', 'ms_6_comments'];
+
 // Short chip names so all six fit on one line; the full name shows on hover.
 const SHORT: Record<string, string> = {
   ms_1_4: '1/6 Analysis',
@@ -98,7 +158,7 @@ const chips = stagesFor('manuscript').map((s: any) => ({
 }));
 ---
 
-<PipelineLayout title="Ongoing" active="ongoing">
+<PipelineLayout title="Ongoing" active="ongoing" journals={isAdmin}>
   <div class="cv">
     <CalmBar title="Ongoing" count={list.length}>
       <label class="cv-check">
@@ -107,43 +167,22 @@ const chips = stagesFor('manuscript').map((s: any) => ({
         Show parked
       </label>
       {isAdmin && (
-        <details class="og-add">
-          <summary>+ Add a paper</summary>
-          <div class="og-add__panel">
-            <p class="og-add__hint">Adds the paper straight to Ongoing. If it was at a conference, link it so its history shows there too.</p>
-            <form method="post" class="pl-mini pl-mini--col">
-              <input type="hidden" name="action" value="add-paper" />
-              <label class="pl-field"><span>Title</span><input name="title" required placeholder="Paper title" /></label>
-              <label class="pl-field"><span>Study type</span>
-                <select name="study_type" required>
-                  <option value="" selected disabled>Choose one</option>
-                  {STUDY_TYPES.map((t) => <option value={t}>{t}</option>)}
-                </select>
-              </label>
-              <label class="pl-field"><span>Manuscript stage</span>
-                <select name="stage">
-                  {stagesFor('manuscript').map((st: any) => <option value={st.code}>{st.label}</option>)}
-                </select>
-              </label>
-              <PeoplePicker name="lead_id" label="Lead (optional)" roster={roster ?? []} />
-              <PeoplePicker name="analyst_id" label="Analyst (optional)" roster={roster ?? []} />
-              <div class="og-add__conf">
-                <label class="pl-field"><span>Conference (optional)</span>
-                  <select name="conference">
-                    <option value="">Not linked</option>
-                    {(confList ?? []).map((c: any) => <option value={c.name}>{c.name}</option>)}
-                  </select>
-                </label>
-                <label class="pl-field"><span>Status there</span>
-                  <select name="conf_status">
-                    {stagesFor('conference').map((st: any) => <option value={st.code} selected={st.code === 'submitted'}>{st.label}</option>)}
-                  </select>
-                </label>
-              </div>
-              <button class="pl-btn" type="submit">Add paper</button>
-            </form>
+        <CalmAddPaper sub="Goes straight to Ongoing." roster={roster ?? []}>
+          <label class="cv-field"><span>Status</span>
+            <select name="stage">{stagesFor('manuscript').map((st: any) => <option value={st.code}>{st.label}</option>)}</select>
+          </label>
+          <div class="cv-row2">
+            <label class="cv-field"><span>Conference (optional)</span>
+              <select name="conference" data-og-conf>
+                <option value="">None</option>
+                {(confList ?? []).map((c: any) => <option value={c.name}>{c.name}</option>)}
+              </select>
+            </label>
+            <label class="cv-field" data-og-conf-status hidden><span>Status there</span>
+              <select name="conf_status">{stagesFor('conference').map((st: any) => <option value={st.code} selected={st.code === 'submitted'}>{st.label}</option>)}</select>
+            </label>
           </div>
-        </details>
+        </CalmAddPaper>
       )}
     </CalmBar>
     {error && <p class="pl-flash pl-flash--err">{error.message}</p>}
@@ -155,7 +194,7 @@ const chips = stagesFor('manuscript').map((s: any) => ({
       <table class="cv-table">
         <thead>
           <tr>
-            <th>Submission title</th>
+            <th>{isAdmin ? <label class="cv-pick-all"><input type="checkbox" data-cv-pick-all aria-label="Tick every paper shown" />Submission title</label> : 'Submission title'}</th>
             <th class="cv-classic cv-hide-sm" style="width:130px">Conference</th>
             <th class="cv-classic cv-hide-sm" style="width:115px">Started</th>
             <th class="cv-stacked cv-hide-sm" style="width:230px">Conference &amp; dates</th>
@@ -167,15 +206,20 @@ const chips = stagesFor('manuscript').map((s: any) => ({
           {list.map((p: any) => (
             <tr data-cv-row data-cv-info={drawerInfo(p)} data-cv-f={p.stage} data-cv-text={`${p.full_title ?? ''} ${p.title ?? ''} ${p.ref ?? ''} ${p.lead_name ?? ''} ${p.analyst_name ?? ''}`}>
               <td class="t">
-                <a href={`/pipeline/projects/${p.id}`} data-panel={p.id}>{p.full_title || p.title}</a>
-                <div class="cv-sub">
-                  {trail.get(p.id)?.map((t) => (
-                    <span class:list={['og-tag', `is-${t.tone}`]} title={`${t.name}: ${t.label}`} aria-label={`${t.name}: ${t.label}`}>{shortConf(t.name)}</span>
-                  ))}
-                  {p.full_title && p.title ? `${p.title} · ` : ''}{p.ms_version ?? 'v1.0'}
-                  {p.parked ? ' · parked' : ''}
+                <div class:list={[isAdmin && 'cv-pick']}>
+                  {isAdmin && <input type="checkbox" class="cv-pick__box" data-cv-pick value={p.id} aria-label={`Tick ${p.full_title || p.title}`} data-ready={READY_FOR_JOURNAL.includes(p.stage) ? '1' : undefined} data-has-link={p.manuscript_url ? '1' : undefined} />}
+                  <div>
+                    <a href={`/pipeline/projects/${p.id}`} data-panel={p.id}>{p.full_title || p.title}</a>
+                    <div class="cv-sub">
+                      {trail.get(p.id)?.map((t) => (
+                        <span class:list={['og-tag', `is-${t.tone}`]} title={`${t.name}: ${t.label}`} aria-label={`${t.name}: ${t.label}`}>{shortConf(t.name)}</span>
+                      ))}
+                      {p.full_title && p.title ? `${p.title} · ` : ''}{p.ms_version ?? 'v1.0'}
+                      {p.parked ? ' · parked' : ''}
+                    </div>
+                    {p.analyst_name && <div class="cv-sub">Analyst: {p.analyst_name}</div>}
+                  </div>
                 </div>
-                {p.analyst_name && <div class="cv-sub">Analyst: {p.analyst_name}</div>}
               </td>
               <td class="cv-classic cv-hide-sm sm">{p.current_conference ?? '-'}</td>
               <td class="cv-classic cv-hide-sm nw sm">{fmtDate(p.created_at)}</td>
@@ -199,35 +243,107 @@ const chips = stagesFor('manuscript').map((s: any) => ({
         </tbody>
       </table>
     )}
+
+    {isAdmin && list.length > 0 && (
+      <>
+      <CalmSelectBar
+        actions={[
+          { op: 'journal', label: 'Move to Submissions', icon: 'journal', custom: true },
+          {
+            op: 'status', label: 'Set status', icon: 'progress',
+            groups: [{ items: stagesFor('manuscript').map((st: any) => ({ value: st.code, label: st.label, color: stageColor('manuscript', st.code) })) }],
+            ask: { title: 'Set the status of {n}?', body: 'New status: {value}. No email is sent.', go: 'Set status' },
+          },
+          {
+            op: 'conference', label: 'Add to conference', icon: 'folder',
+            groups: [
+              { heading: 'Upcoming', items: upcomingConfs.map((c: any) => ({ value: c.name, label: c.name, note: `due ${fmtDate(c.abstract_deadline)}` })) },
+              { heading: 'Deadline passed', items: pastConfs.map((c: any) => ({ value: c.name, label: c.name })) },
+            ],
+            ask: { title: 'Add {n} to {value}?', body: 'They show under that conference and stay in Ongoing. No email is sent.', go: 'Add' },
+          },
+        ]}
+        more={[
+          { op: 'back', label: 'Move back to Conferences', icon: 'up', ask: { title: 'Move {n} back to Conferences?', body: 'Takes them out of Ongoing. Only works for papers that have been at a conference; the writing status is not kept.', go: 'Move back' } },
+          { op: 'delete', label: 'Delete', icon: 'trash', ask: { title: 'Delete {n}?', body: 'Gone from every list. They can be restored from Manage > Deleted for 60 days.', go: 'Delete', danger: true } },
+        ]}
+      />
+      <dialog class="cv-dialog og-sub" data-og-sub aria-labelledby="og-sub-t">
+        <form method="post">
+          <input type="hidden" name="action" value="bulk" />
+          <input type="hidden" name="op" value="journal" />
+          <div class="cv-dialog__head">
+            <div>
+              <h2 class="cv-dialog__title" id="og-sub-t">Move to Submissions</h2>
+              <p class="cv-dialog__sub">Name the journal for each paper. No email is sent.</p>
+            </div>
+            <button type="button" class="cv-ib" data-og-sub-close aria-label="Close"><Fragment set:html={icon('x')} /></button>
+          </div>
+          <div class="cv-dialog__body">
+            <div class="og-sub__rows" data-og-sub-rows></div>
+            <div class="og-sub__no" data-og-sub-no hidden>
+              <b>Not ready, will stay in Ongoing</b>
+              <p>A paper needs to be at 5/6 or 6/6 first.</p>
+              <ul data-og-sub-no-list></ul>
+            </div>
+          </div>
+          <div class="cv-dialog__foot">
+            <button type="button" class="cv-btn" data-og-sub-close>Cancel</button>
+            <button type="submit" class="cv-btn cv-btn--pri" data-og-sub-go></button>
+          </div>
+        </form>
+      </dialog>
+      </>
+    )}
   </div>
   <CalmDock />
 </PipelineLayout>
 
 <script>
-  // "+ Add a paper" closes when you click outside it or press Escape.
-  const ogAdd = document.querySelector<HTMLDetailsElement>('.og-add');
-  document.addEventListener('click', (e) => { if (ogAdd?.open && !ogAdd.contains(e.target as Node)) ogAdd.open = false; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ogAdd?.open) ogAdd.open = false; });
+  // Add a paper: "Status there" only matters once a conference is chosen.
+  const conf = document.querySelector<HTMLSelectElement>('[data-og-conf]');
+  const there = document.querySelector<HTMLElement>('[data-og-conf-status]');
+  conf?.addEventListener('change', () => { if (there) there.hidden = !conf.value; });
+
+  // Ticked papers > Move to Submissions: one journal box per paper that is ready.
+  const dlg = document.querySelector<HTMLDialogElement>('[data-og-sub]');
+  const rowsBox = dlg?.querySelector<HTMLElement>('[data-og-sub-rows]');
+  if (dlg && rowsBox) {
+    const go = dlg.querySelector<HTMLButtonElement>('[data-og-sub-go]')!;
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]) => {
+      const e = Object.assign(document.createElement(tag), props);
+      e.append(...kids);
+      return e;
+    };
+    document.addEventListener('sb:custom', (e) => {
+      const { op, ids } = (e as CustomEvent<{ op: string; ids: string[] }>).detail;
+      if (op !== 'journal') return;
+      const boxes = ids.map((id) => document.querySelector<HTMLInputElement>(`[data-cv-pick][value="${id}"]`)!);
+      const title = (b: HTMLInputElement) => b.closest('tr')?.querySelector('.cv-pick a')?.textContent?.trim() ?? '';
+      const ready = boxes.filter((b) => b.dataset.ready);
+      const not = boxes.filter((b) => !b.dataset.ready);
+      rowsBox.replaceChildren(...ready.map((b) => {
+        const journal = el('input', { name: `journal-${b.value}`, required: true, placeholder: 'Journal name', autocomplete: 'off', ariaLabel: `Journal for ${title(b)}` });
+        journal.setAttribute('list', 'pl-journal-options');
+        const field = el('div', { className: 'cv-field' }, el('span', { textContent: title(b) }), journal);
+        // No manuscript link on file yet: ask for it here, the move needs one.
+        if (!b.dataset.hasLink) field.append(el('input', { type: 'url', name: `url-${b.value}`, required: true, placeholder: 'Manuscript link (Google Docs, OneDrive or SharePoint)', ariaLabel: `Manuscript link for ${title(b)}` }));
+        field.append(el('input', { type: 'hidden', name: 'ids', value: b.value }));
+        return field;
+      }));
+      dlg.querySelector<HTMLElement>('[data-og-sub-no]')!.hidden = !not.length;
+      dlg.querySelector('[data-og-sub-no-list]')!.replaceChildren(...not.map((b) => el('li', { textContent: title(b) })));
+      go.disabled = !ready.length;
+      go.textContent = ready.length ? `Move ${ready.length} paper${ready.length === 1 ? '' : 's'}` : 'None ready';
+      dlg.showModal();
+      rowsBox.querySelector('input')?.focus();
+    });
+    dlg.querySelectorAll('[data-og-sub-close]').forEach((b) => b.addEventListener('click', () => dlg.close()));
+    dlg.querySelector('form')!.addEventListener('submit', () => { go.disabled = true; go.textContent = 'Moving…'; });
+  }
 </script>
 
 <style>
-  .og-add { position: relative; }
-  .og-add > summary {
-    display: inline-flex; align-items: center; height: 40px; padding: 0 14px; list-style: none; cursor: pointer;
-    border: 1px solid var(--cv-accent, #1f4e79); border-radius: 8px; background: var(--cv-accent, #1f4e79);
-    font-size: 0.85rem; font-weight: 700; color: #fff; white-space: nowrap;
-  }
-  .og-add > summary::-webkit-details-marker { display: none; }
-  .og-add__panel {
-    position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; width: min(400px, calc(100vw - 32px));
-    padding: 16px; background: var(--cv-bg, #fff); border: 1px solid var(--cv-line, #dfe5ec); border-radius: 12px;
-    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
-  }
-  .og-add__panel .pl-mini--col { margin: 0; max-width: none; }
-  .og-add__hint { margin: 0 0 10px; font-size: 0.8rem; color: var(--text-muted); }
-  .og-add__conf { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .og-add__conf .pl-field { margin: 0; }
-  .og-add__panel .pl-btn { width: 100%; justify-content: center; border-radius: 8px; background: var(--cv-accent, #1f4e79); border-color: var(--cv-accent, #1f4e79); text-transform: none; letter-spacing: 0; }
   /* A paper's conferences, before its details: small badges coloured by result
      (green accepted, red rejected, blue in progress, grey not sent). */
   .og-tag {
@@ -250,4 +366,17 @@ const chips = stagesFor('manuscript').map((s: any) => ({
     :root:not([data-theme='light']) .og-tag.is-open { --t: #7fb2ec; }
     :root:not([data-theme='light']) .og-tag.is-off { --t: #a3a8b3; }
   }
+</style>
+
+<style is:global>
+  /* Filled in by the script above, so not scoped. */
+  .og-sub { width: min(600px, calc(100vw - 32px)); }
+  .og-sub__rows { display: grid; gap: 18px; }
+  .og-sub__rows:empty { display: none; }
+  .og-sub__rows .cv-field > span { font-weight: 600; line-height: 1.4; }
+  .og-sub__no { padding: 12px 14px; border-radius: 10px; background: var(--cv-soft); font-size: 0.8125rem; line-height: 1.45; }
+  .og-sub__no p { margin: 2px 0 8px; opacity: 0.7; }
+  .og-sub__no ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+  .og-sub__no li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cv-field[hidden] { display: none; }
 </style>

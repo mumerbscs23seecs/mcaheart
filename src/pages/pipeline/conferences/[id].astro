@@ -1,6 +1,5 @@
 ---
 import PipelineLayout from '../../../layouts/PipelineLayout.astro';
-import PeoplePicker from '../../../components/PeoplePicker.astro';
 import PipelineStatusCell from '../../../components/PipelineStatusCell.astro';
 import { STUDY_TYPES, stagesFor } from '../../../lib/lifecycle.mjs';
 import CalmBar from '../../../components/calm/CalmBar.astro';
@@ -8,7 +7,10 @@ import CalmFilters from '../../../components/calm/CalmFilters.astro';
 import CalmActions from '../../../components/calm/CalmActions.astro';
 import CalmStatus from '../../../components/calm/CalmStatus.astro';
 import CalmDock from '../../../components/calm/CalmDock.astro';
-import { drawerInfo, stageColor, outcomeColor } from '../../../lib/calm';
+import CalmAddPaper from '../../../components/calm/CalmAddPaper.astro';
+import CalmSelectBar from '../../../components/calm/CalmSelectBar.astro';
+import { drawerInfo, stageColor, outcomeColor, fmtDate } from '../../../lib/calm';
+import { papers, tickedIds, eachPaper, bulkResult } from '../../../lib/bulk';
 import { loadOverrides, applyOverrides, saveOverrides } from '../../../lib/conference-stats';
 
 export const prerender = false;
@@ -54,57 +56,57 @@ if (Astro.request.method === 'POST') {
   // Many entries at once: move, set status, remove from this conference, delete the papers.
   if (act === 'bulk') {
     const op = String(form.get('op') ?? '');
-    const ids = [...new Set(form.getAll('ids').map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 300);
+    const value = String(form.get('value') ?? '');
+    const ids = tickedIds(form);
     if (!ids.length) return backTo('err', 'Tick at least one paper first.');
+    const finish = (did: string, r: { done: number; errors: string[] }) => {
+      const { kind, text } = bulkResult(did, r);
+      return backTo(kind, text);
+    };
+    /** The papers behind the ticked entries. */
+    const projectsOf = async () => {
+      const { data } = await supabase.from('conference_attempts').select('project_id').in('id', ids);
+      return [...new Set((data ?? []).map((r: any) => r.project_id as string))];
+    };
     if (op === 'move') {
-      const target = String(form.get('conference') ?? '');
-      if (!target) return backTo('err', 'Choose the conference to move them to.');
-      const { data, error } = await supabase.rpc('move_to_conference', { p_attempts: ids, p_conference: target });
+      if (!value) return backTo('err', 'Choose the conference to move them to.');
+      const { data, error } = await supabase.rpc('move_to_conference', { p_attempts: ids, p_conference: value });
       if (error) return backTo('err', needsSql(error.message));
       const moved = (data as any)?.moved ?? 0;
       const skipped: string[] = (data as any)?.skipped ?? [];
-      return backTo(skipped.length ? 'err' : 'ok', `Moved ${moved} paper${moved === 1 ? '' : 's'} to ${target}.${skipped.length ? ` Not moved: ${skipped.join(', ')}.` : ''}`);
+      return backTo(skipped.length ? 'err' : 'ok', `Moved ${papers(moved)} to ${value}.${skipped.length ? ` Not moved: ${skipped.join(', ')}.` : ''}`);
     }
     if (op === 'status') {
-      const status = String(form.get('status') ?? '');
-      if (!status) return backTo('err', 'Choose a status.');
-      const errs: string[] = [];
-      for (const a of ids) {
-        const { error } = await supabase.rpc('set_conference_status', { p_attempt: a, p_status: status });
-        if (error) errs.push(needsSql(error.message));
-      }
-      return errs.length ? backTo('err', [...new Set(errs)].join(' ')) : backTo('ok', `Status set for ${ids.length} paper${ids.length === 1 ? '' : 's'}.`);
+      if (!value) return backTo('err', 'Choose a status.');
+      const r = await eachPaper(ids, async (a) => {
+        const { error } = await supabase.rpc('set_conference_status', { p_attempt: a, p_status: value });
+        return error ? needsSql(error.message) : null;
+      });
+      return finish(`Status set for ${papers(r.done)}`, r);
     }
     if (op === 'manuscript') {
       // Finished at the conference: start the manuscript (the paper moves to Ongoing; this entry keeps its status).
-      const { data: rowsMs } = await supabase.from('conference_attempts').select('project_id').in('id', ids);
-      const projectIds = [...new Set((rowsMs ?? []).map((r: any) => r.project_id))];
+      const projectIds = await projectsOf();
       const { data: phases } = projectIds.length ? await supabase.from('projects').select('id,phase').in('id', projectIds) : { data: [] };
-      let moved = 0; const errs: string[] = [];
-      for (const pr of phases ?? []) {
-        if (pr.phase !== 'conference') continue;
+      const ready = (phases ?? []).filter((pr: any) => pr.phase === 'conference');
+      const already = projectIds.length - ready.length;
+      const r = await eachPaper(ready, async (pr: any) => {
         const { error } = await supabase.rpc('gate2_proceed', { p_project: pr.id, p_proceed: true, p_archive_reason: null });
-        if (error) errs.push(error.message); else moved++;
-      }
-      const skipped = projectIds.length - moved - errs.length;
-      return errs.length ? backTo('err', [...new Set(errs)].join(' '))
-        : backTo('ok', `${moved} paper${moved === 1 ? '' : 's'} moved to Ongoing.${skipped ? ` ${skipped} already ${skipped === 1 ? 'was' : 'were'} in Ongoing or later.` : ''}`);
+        return error?.message ?? null;
+      });
+      return finish(`${papers(r.done)} moved to Ongoing${already ? `, ${already} already there or further on` : ''}`, r);
     }
     if (op === 'remove') {
       const { data, error } = await supabase.rpc('remove_from_conference', { p_attempts: ids });
       if (error) return backTo('err', needsSql(error.message));
-      return backTo('ok', `Removed ${data ?? ids.length} paper${(data ?? ids.length) === 1 ? '' : 's'} from ${conf.name}. Papers with no other conference are back on the waiting list.`);
+      return backTo('ok', `Removed ${papers(Number(data ?? ids.length))} from ${conf.name}. Papers with no other conference are back on the waiting list.`);
     }
     if (op === 'delete') {
-      const { data: rowsDel } = await supabase.from('conference_attempts').select('project_id').in('id', ids);
-      const projectIds = [...new Set((rowsDel ?? []).map((r: any) => r.project_id))];
-      const errs: string[] = [];
-      for (const pid of projectIds) {
+      const r = await eachPaper(await projectsOf(), async (pid) => {
         const { error } = await supabase.rpc('set_project_deleted', { p_project: pid, p_deleted: true, p_reason: `Deleted from ${conf.name}` });
-        if (error) errs.push(error.message);
-      }
-      return errs.length ? backTo('err', [...new Set(errs)].join(' '))
-        : backTo('ok', `Deleted ${projectIds.length} paper${projectIds.length === 1 ? '' : 's'}. They can be restored from Admin > Deleted for 60 days.`);
+        return error?.message ?? null;
+      });
+      return finish(`Deleted ${papers(r.done)}. They can be restored from Manage > Deleted for 60 days`, r);
     }
     return backTo('err', 'Unknown action.');
   }
@@ -138,38 +140,35 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-// For the "add a paper manually" form's lead/analyst pickers.
-const { data: people } = await supabase
-  .from('people')
-  .select('id,full_name')
-  .eq('active', true)
-  .order('full_name');
-
-const { data: score } = await supabase
-  .from('conference_scorecard')
-  .select('*')
-  .eq('name', conf.name)
-  .maybeSingle();
-
-// Every attempt at this conference - including papers that have since moved on.
+const [{ data: people }, { data: score }, firstAttempts, { data: allConfs }, { ready: overridesReady, byId: overrides }] = await Promise.all([
+  // For the "add a paper" form's lead/analyst pickers.
+  supabase.from('people').select('id,full_name').eq('active', true).order('full_name'),
+  supabase.from('conference_scorecard').select('*').eq('name', conf.name).maybeSingle(),
+  // Every attempt at this conference - including papers that have since moved on.
+  supabase.from('conference_attempts').select('id, outcome, project_id, status, moved_to').eq('conference_id', id),
+  // Conferences to move papers to.
+  supabase.from('conferences').select('id,name,abstract_deadline').order('abstract_deadline', { ascending: false }),
+  // Hand-entered numbers (if any) replace the live counts.
+  loadOverrides(),
+]);
 // conference-tracks.sql gives every entry its own status; until it's run the page works the old way.
-let tracksReady = true;
-let { data: attempts, error: attErr } = await supabase
-  .from('conference_attempts')
-  .select('id, outcome, project_id, status, moved_to')
-  .eq('conference_id', id);
-if (attErr) {
-  tracksReady = false;
-  ({ data: attempts } = await supabase.from('conference_attempts').select('id, outcome, project_id').eq('conference_id', id));
-}
-// Where moved papers went.
+const tracksReady = !firstAttempts.error;
+const attempts: any[] | null = tracksReady
+  ? firstAttempts.data
+  : (await supabase.from('conference_attempts').select('id, outcome, project_id').eq('conference_id', id)).data;
 const movedIds = (attempts ?? []).map((a: any) => a.moved_to).filter(Boolean);
-const { data: movedRows } = movedIds.length
-  ? await supabase.from('conference_attempts').select('id, conference:conferences(name)').in('id', movedIds)
-  : { data: [] };
+const projectIds = [...new Set((attempts ?? []).map((a: any) => a.project_id))];
+const [{ data: movedRows }, { data: projectRows }] = await Promise.all([
+  // Where moved papers went.
+  movedIds.length ? supabase.from('conference_attempts').select('id, conference:conferences(name)').in('id', movedIds) : { data: [] },
+  projectIds.length
+    ? supabase
+        .from('project_list')
+        .select('id,ref,title,full_title,phase,stage,stage_label,study_type,lead_name,analyst_name,days_in_stage,archived_at,hidden_at,deleted_at,current_conference,current_journal,created_at,stage_changed_at')
+        .in('id', projectIds)
+    : { data: [] },
+]);
 const movedName = new Map((movedRows ?? []).map((r: any) => [r.id, r.conference?.name]));
-// Conferences to move papers to.
-const { data: allConfs } = await supabase.from('conferences').select('id,name,abstract_deadline').order('abstract_deadline', { ascending: false });
 const today = new Date().toISOString().slice(0, 10);
 const otherConfs = (allConfs ?? []).filter((c: any) => c.id !== id);
 const upcomingConfs = otherConfs.filter((c: any) => c.abstract_deadline >= today).sort((a: any, b: any) => a.abstract_deadline.localeCompare(b.abstract_deadline));
@@ -177,13 +176,6 @@ const pastConfs = otherConfs.filter((c: any) => c.abstract_deadline < today);
 const CONF_STATUSES = stagesFor('conference');
 const PHASE_NOTE: Record<string, string> = { manuscript: 'Also in Ongoing', journal: 'Also at a journal' };
 
-const projectIds = [...new Set((attempts ?? []).map((a: any) => a.project_id))];
-const { data: projectRows } = projectIds.length
-  ? await supabase
-      .from('project_list')
-      .select('id,ref,title,full_title,phase,stage,stage_label,study_type,lead_name,analyst_name,days_in_stage,archived_at,hidden_at,deleted_at,current_conference,current_journal,created_at,stage_changed_at')
-      .in('id', projectIds)
-  : { data: [] };
 const projectById = new Map((projectRows ?? []).map((r: any) => [r.id, r]));
 
 // Live papers first (still in this conference, undecided), then accepted,
@@ -195,15 +187,6 @@ const rows = (attempts ?? [])
   .filter((r: any) => r.p && !r.p.hidden_at && !r.p.deleted_at)
   .sort((x: any, y: any) => groupOf(x.attempt) - groupOf(y.attempt) || x.p.title.localeCompare(y.p.title));
 
-// Numeric MM-DD-YYYY - keeps the date column narrow so title/status columns
-// have the room, instead of the long "September 2, 2024" form.
-const fmtDate = (d: string | null) => {
-  if (!d) return '-';
-  const dt = new Date(d);
-  return `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}-${dt.getFullYear()}`;
-};
-// Hand-entered numbers (if any) replace the live counts.
-const { ready: overridesReady, byId: overrides } = await loadOverrides();
 const ov = overrides.get(id!);
 const s = applyOverrides(score, ov);
 const cap = (x: string | null) => (x ? x[0].toUpperCase() + x.slice(1) : 'Pending');
@@ -259,29 +242,7 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
   </div>
 
   <CalmBar>
-  <details class="cf-add">
-    <summary>+ Add a paper</summary>
-    <div class="cf-add__panel">
-    <p class="cf-add__hint">Creates the paper straight into this conference, at "No progress".</p>
-    <form method="post" class="pl-mini pl-mini--col">
-      <input type="hidden" name="action" value="add-paper" />
-      <label class="pl-field">
-        <span>Title</span>
-        <input name="title" required placeholder="Paper title" />
-      </label>
-      <label class="pl-field">
-        <span>Study type</span>
-        <select name="study_type" required>
-          <option value="" selected disabled>Choose one</option>
-          {STUDY_TYPES.map((t) => <option value={t}>{t}</option>)}
-        </select>
-      </label>
-      <PeoplePicker name="lead_id" label="Lead (optional)" roster={people ?? []} />
-      <PeoplePicker name="analyst_id" label="Analyst (optional)" roster={people ?? []} />
-      <button class="pl-btn" type="submit">Add paper</button>
-    </form>
-    </div>
-  </details>
+    <CalmAddPaper sub={`Goes straight into ${conf.name}, at "No progress".`} roster={people ?? []} />
   </CalmBar>
   <CalmFilters items={chips} total={rows.length} />
   </div>
@@ -292,8 +253,8 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
     <table class="cv-table">
       <thead>
         <tr>
-          <th><label class="cs-all"><input type="checkbox" data-cs-all aria-label="Tick every paper shown" />Submission title</label></th>
-          <th class="cv-hide-sm" style="width:110px">Type</th>
+          <th>{tracksReady ? <label class="cv-pick-all"><input type="checkbox" data-cv-pick-all aria-label="Tick every paper shown" />Submission title</label> : 'Submission title'}</th>
+          <th class="cv-hide-sm" style="width:128px">Type</th>
           <th class="cv-classic cv-hide-sm" style="width:150px">Lead</th>
           <th class="cv-classic cv-hide-sm" style="width:150px">Analyst</th>
           <th class="cv-stacked cv-hide-sm" style="width:220px">Lead &amp; analyst</th>
@@ -305,8 +266,8 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
         {rows.map(({ attempt: a, p }: any) => (
           <tr data-cv-row data-cv-info={drawerInfo(p)} data-cv-f={keyFor(a, p)} data-cv-text={`${p.full_title ?? ''} ${p.title ?? ''} ${p.ref ?? ''} ${p.lead_name ?? ''} ${p.analyst_name ?? ''}`}>
             <td class="t">
-              <div class="cs-title">
-                <input type="checkbox" class="cs-pick" data-cs-pick value={a.id} aria-label={`Tick ${p.ref}`} />
+              <div class:list={[tracksReady && 'cv-pick']}>
+                {tracksReady && <input type="checkbox" class="cv-pick__box" data-cv-pick value={a.id} aria-label={`Tick ${p.full_title || p.title}`} />}
                 <div>
                   <a href={`/pipeline/projects/${p.id}?from=/pipeline/conferences/${id}`} data-panel={p.id}>{p.full_title || p.title}</a>
                   {p.full_title && p.title && <div class="cv-sub">{p.title}</div>}
@@ -364,30 +325,31 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
   )}
 
   {tracksReady && rows.length > 0 && (
-    <form method="post" class="cs-bar" data-cs-bar hidden>
-      <input type="hidden" name="action" value="bulk" />
-      <span data-cs-ids></span>
-      <b class="cs-bar__n" data-cs-count>0 ticked</b>
-      <span class="cs-bar__grp">
-        <select name="conference" aria-label="Move to which conference">
-          <option value="">Move to…</option>
-          {upcomingConfs.length > 0 && <optgroup label="Upcoming">{upcomingConfs.map((c: any) => <option value={c.name}>{c.name}</option>)}</optgroup>}
-          {pastConfs.length > 0 && <optgroup label="Deadline passed">{pastConfs.map((c: any) => <option value={c.name}>{c.name}</option>)}</optgroup>}
-        </select>
-        <button type="submit" class="cs-btn cs-btn--pri" name="op" value="move">Move</button>
-      </span>
-      <span class="cs-bar__grp">
-        <select name="status" aria-label="Set a status">
-          <option value="">Set status…</option>
-          {CONF_STATUSES.map((st: any) => <option value={st.code}>{st.label}</option>)}
-        </select>
-        <button type="submit" class="cs-btn" name="op" value="status">Apply</button>
-      </span>
-      <button type="submit" class="cs-btn" name="op" value="manuscript">Start manuscript (to Ongoing)</button>
-      <button type="submit" class="cs-btn" name="op" value="remove">Remove from {conf.name}</button>
-      <button type="submit" class="cs-btn cs-btn--danger" name="op" value="delete">Delete papers</button>
-      <button type="button" class="cs-link" data-cs-clear>Clear</button>
-    </form>
+    <CalmSelectBar
+      actions={[
+        {
+          op: 'move', label: 'Move', icon: 'folder',
+          groups: [
+            { heading: 'Upcoming', items: upcomingConfs.map((c: any) => ({ value: c.name, label: c.name, note: `due ${fmtDate(c.abstract_deadline)}` })) },
+            { heading: 'Deadline passed', items: pastConfs.map((c: any) => ({ value: c.name, label: c.name })) },
+          ],
+          ask: { title: 'Move {n} to {value}?', body: `Each entry stays in ${conf.name} marked "Not sent", or keeps its Accepted / Rejected result.`, go: 'Move' },
+        },
+        {
+          op: 'status', label: 'Set status', icon: 'progress',
+          groups: [{ items: CONF_STATUSES.map((st: any) => ({ value: st.code, label: st.label, color: stageColor('conference', st.code) })) }],
+          ask: { title: 'Set {n} to "{value}"?', body: 'No email is sent.', go: 'Set status' },
+        },
+        {
+          op: 'manuscript', label: 'Move to Ongoing', icon: 'doc',
+          ask: { title: 'Move {n} to Ongoing?', body: `The manuscript starts at 1/6. The conference status in ${conf.name} stays as it is.`, go: 'Move to Ongoing' },
+        },
+      ]}
+      more={[
+        { op: 'remove', label: `Remove from ${conf.name}`, icon: 'x', ask: { title: `Remove {n} from ${conf.name}?`, body: 'The papers are kept. Any with no other conference go back on the waiting list.', go: 'Remove' } },
+        { op: 'delete', label: 'Delete', icon: 'trash', ask: { title: 'Delete {n}?', body: 'Gone from every list. They can be restored from Manage > Deleted for 60 days.', go: 'Delete', danger: true } },
+      ]}
+    />
   )}
   </div>
   <CalmDock />
@@ -415,7 +377,7 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
   .cf-edit__btns button { padding: 7px 14px; border: 1px solid var(--cv-line, #dfe5ec); border-radius: 8px; background: var(--cv-bg, #fff); color: var(--text-strong); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
   .cf-edit__btns button:hover { border-color: var(--cv-accent, #1f4e79); color: var(--cv-accent, #1f4e79); }
   .cf-edit__hint { grid-column: 1 / -1; margin: 0; font-size: 0.78rem; color: var(--text-muted); }
-  /* Desktop: name and numbers on the left; Filter, + Add a paper and the status
+  /* Desktop: name and numbers on the left; Add a paper, Filter and the status
      buttons on the right, so the papers start right under the header. */
   .cf-top {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto);
@@ -425,23 +387,7 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
   .cf-top > .cf-head { grid-area: head; margin: 0; }
   .cf-top > .cv-bar { grid-area: tools; justify-self: end; margin: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
   .cf-top > .cv-filters { grid-area: chips; justify-self: end; margin-block: 0; justify-content: flex-end; max-width: 640px; }
-  .cf-page .cv-bar .cv-sbox { order: 1; flex: 0 1 260px; margin-left: 0; }
-  .cf-add { order: 2; position: relative; }
-  .cf-add > summary {
-    display: inline-flex; align-items: center; height: 40px; padding: 0 14px; list-style: none; cursor: pointer;
-    border: 1px solid var(--cv-accent, #1f4e79); border-radius: 8px; background: var(--cv-accent, #1f4e79);
-    font-size: 0.85rem; font-weight: 700; color: #fff; white-space: nowrap;
-  }
-  .cf-add > summary::-webkit-details-marker { display: none; }
-  .cf-add > summary:hover { opacity: 0.9; }
-  .cf-add__panel {
-    position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; width: min(380px, calc(100vw - 32px));
-    padding: 16px; background: var(--cv-bg, #fff); border: 1px solid var(--cv-line, #dfe5ec); border-radius: 12px;
-    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
-  }
-  .cf-add__panel .pl-mini--col { margin: 0; max-width: none; }
-  .cf-add__hint { margin: 0 0 10px; font-size: 0.8rem; color: var(--text-muted); }
-  .cf-add__panel .pl-btn { width: 100%; justify-content: center; border-radius: 8px; background: var(--cv-accent, #1f4e79); border-color: var(--cv-accent, #1f4e79); text-transform: none; letter-spacing: 0; font-size: 0.9rem; }
+  .cf-page .cv-bar .cv-sbox { flex: 0 1 260px; margin-left: 0; }
   @media (max-width: 1000px) {
     .cf-top { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'head' 'tools' 'chips'; gap: 10px; }
     .cf-top > .cv-bar, .cf-top > .cv-filters { justify-self: stretch; max-width: none; justify-content: flex-start; }
@@ -456,84 +402,12 @@ const chips = Object.entries(KEY_LABEL).map(([key, label]) => ({
     .cf-meta__dl { margin-right: 2px; }
     .cf-edit__form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
-  .cs-all { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
-  .cs-title { display: flex; align-items: flex-start; gap: 10px; }
-  .cs-title > div { min-width: 0; }
-  .cs-title > div > a { font-size: 1.0625rem; font-weight: 500; line-height: 1.4; letter-spacing: -0.003em; }
-  .cs-title > div > a:hover { color: var(--cv-accent); text-decoration: underline; text-underline-offset: 3px; }
-  @media (max-width: 820px) {
-    .cs-bar { bottom: 8px; padding: 10px 12px; gap: 8px; }
-    .cs-bar__grp { flex: 1 1 100%; }
-    .cs-bar__grp select { flex: 1; max-width: none; min-width: 0; }
-    .cs-bar > .cs-btn { flex: 1 1 auto; }
-    .cs-link { margin-left: 0; }
-  }
-  .cs-pick, .cs-all input { width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--cv-accent, #1f4e79); cursor: pointer; }
   .cs-notes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .cs-note { font-size: 0.75rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--cv-tint, #e6eef7); color: var(--cv-accent, #1f4e79); }
   .cs-note--moved { background: var(--cv-soft, #f5f7fa); color: var(--text-muted); border: 1px solid var(--cv-line, #dfe5ec); }
-  .cs-bar { position: sticky; bottom: 12px; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; padding: 12px 16px; background: var(--cv-bg, #fff); border: 1px solid var(--cv-line, #dfe5ec); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12); }
-  .cs-bar[hidden] { display: none; }
-  .cs-bar__n { font-size: 0.9rem; }
-  .cs-bar__grp { display: inline-flex; gap: 6px; }
-  .cs-bar select { padding: 7px 10px; border: 1px solid var(--cv-line, #dfe5ec); border-radius: 8px; background: var(--cv-bg, #fff); color: var(--text-strong); font: inherit; font-size: 0.85rem; max-width: 220px; }
-  .cs-btn { padding: 7px 13px; border: 1px solid var(--cv-line, #dfe5ec); border-radius: 8px; background: var(--cv-bg, #fff); color: var(--text-strong); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
-  .cs-btn:hover { border-color: var(--cv-accent, #1f4e79); color: var(--cv-accent, #1f4e79); }
-  .cs-btn--pri { background: var(--cv-accent, #1f4e79); border-color: var(--cv-accent, #1f4e79); color: #fff; }
-  .cs-btn--pri:hover { color: #fff; opacity: 0.9; }
-  .cs-btn--danger { color: #a12a2a; border-color: #e3c4c4; }
-  .cs-btn--danger:hover { background: #a12a2a; border-color: #a12a2a; color: #fff; }
-  .cs-link { border: 0; background: none; padding: 0; font: inherit; font-size: 0.85rem; color: var(--text-muted); text-decoration: underline; cursor: pointer; margin-left: auto; }
 </style>
 
 <script>
-  // Conference statuses use the shared Update bar (PipelineStatusCell): pick, then Update.
-
-  // "+ Add a paper" closes when you click or tap outside it, or press Escape.
-  const addBox = document.querySelector<HTMLDetailsElement>('.cf-add');
-  document.addEventListener('click', (e) => { if (addBox?.open && !addBox.contains(e.target as Node)) addBox.open = false; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && addBox?.open) addBox.open = false; });
-
-  // Ticking papers opens the bar for acting on many at once.
-  const bar = document.querySelector<HTMLFormElement>('[data-cs-bar]');
-  if (bar) {
-    const picks = () => [...document.querySelectorAll<HTMLInputElement>('[data-cs-pick]')];
-    const all = document.querySelector<HTMLInputElement>('[data-cs-all]');
-    const count = bar.querySelector<HTMLElement>('[data-cs-count]')!;
-    const holder = bar.querySelector<HTMLElement>('[data-cs-ids]')!;
-    const ticked = () => picks().filter((c) => c.checked && !c.closest<HTMLElement>('[data-cv-row]')?.hidden);
-    const update = () => {
-      const n = ticked().length;
-      count.textContent = `${n} ticked`;
-      bar.hidden = n === 0;
-      if (all) { const shown = picks().filter((c) => !c.closest<HTMLElement>('[data-cv-row]')?.hidden); all.checked = n > 0 && n === shown.length; all.indeterminate = n > 0 && n < shown.length; }
-    };
-    document.addEventListener('change', (e) => { if ((e.target as HTMLElement).matches?.('[data-cs-pick]')) update(); });
-    all?.addEventListener('change', () => {
-      picks().forEach((c) => { if (!c.closest<HTMLElement>('[data-cv-row]')?.hidden) c.checked = all.checked; });
-      update();
-    });
-    // Filters hide rows; hidden rows are never acted on.
-    document.querySelectorAll('[data-cv-filters] button, [data-cv-q]').forEach((el) => el.addEventListener(el.matches('button') ? 'click' : 'input', () => setTimeout(update, 0)));
-    bar.querySelector('[data-cs-clear]')?.addEventListener('click', () => { picks().forEach((c) => { c.checked = false; }); update(); });
-    bar.addEventListener('submit', (e) => {
-      const op = ((e as SubmitEvent).submitter as HTMLButtonElement | null)?.value ?? '';
-      const n = ticked().length;
-      const conf = (bar.elements.namedItem('conference') as HTMLSelectElement).value;
-      const status = bar.elements.namedItem('status') as HTMLSelectElement;
-      const ask: Record<string, string> = {
-        move: `Move ${n} paper${n === 1 ? '' : 's'} to ${conf}? Each stays here marked "Not sent" (or keeps Accepted / Rejected).`,
-        status: `Set ${n} paper${n === 1 ? '' : 's'} to "${status.selectedOptions[0]?.text ?? ''}"?`,
-        manuscript: `Start the manuscript for ${n} paper${n === 1 ? '' : 's'}? They move to Ongoing and stay here with their conference status.`,
-        remove: `Remove ${n} paper${n === 1 ? '' : 's'} from this conference? The papers themselves are kept.`,
-        delete: `Delete ${n} paper${n === 1 ? '' : 's'} completely? They can be restored from Admin > Deleted for 60 days.`,
-      };
-      if ((op === 'move' && !conf) || (op === 'status' && !status.value)) { e.preventDefault(); alert(op === 'move' ? 'Choose a conference first.' : 'Choose a status first.'); return; }
-      if (!confirm(ask[op] ?? 'Go ahead?')) { e.preventDefault(); return; }
-      holder.replaceChildren(...ticked().map((c) => Object.assign(document.createElement('input'), { type: 'hidden', name: 'ids', value: c.value })));
-    });
-  }
-
   // Type of research applies on change - it's metadata, no email/preview.
   document.addEventListener('change', (e) => {
     const select = e.target as HTMLElement | null;

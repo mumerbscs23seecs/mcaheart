@@ -1,7 +1,7 @@
 ---
 import '../styles/global.css';
 import '../styles/calm-admin.css';
-import FontLinks from '../components/FontLinks.astro';
+import InternalFonts from '../components/InternalFonts.astro';
 import ThemeInit from '../components/ThemeInit.astro';
 import AppBar from '../components/AppBar.astro';
 import { site } from '../data/site';
@@ -29,8 +29,7 @@ const { title, heading, user, active } = Astro.props;
     <link rel="icon" href="/favicon.png" type="image/png" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#141412" media="(prefers-color-scheme: dark)" />
-    <FontLinks />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather+Sans:ital,wght@0,300..800;1,300..800&display=swap" />
+    <InternalFonts />
   </head>
 
   <body class="app">

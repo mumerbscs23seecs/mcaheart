@@ -2,6 +2,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Person } from './lib/pipeline-auth';
+import type { BarData, TabData } from './lib/bar-data';
 
 declare global {
   namespace App {
@@ -9,6 +10,9 @@ declare global {
       /** Set by src/middleware.ts on authenticated /pipeline requests. */
       supabase: SupabaseClient;
       person: Person;
+      /** Top-bar and tab counts, already on their way (page views only). */
+      bar?: Promise<BarData>;
+      tabs?: Promise<TabData>;
     }
   }
 }

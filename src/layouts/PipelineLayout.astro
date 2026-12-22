@@ -1,12 +1,11 @@
 ---
 import '../styles/global.css';
 import '../styles/pipeline.css';
-import FontLinks from '../components/FontLinks.astro';
+import InternalFonts from '../components/InternalFonts.astro';
 import ThemeInit from '../components/ThemeInit.astro';
 import AppBar from '../components/AppBar.astro';
 import JournalOptions from '../components/JournalOptions.astro';
-import { scopeProjects } from '../lib/pipeline-scope';
-import { getPipelineTasks } from '../lib/pipeline-tasks';
+import { loadTabData } from '../lib/bar-data';
 
 interface Props {
   title: string;
@@ -20,9 +19,8 @@ const isAdmin = person.role === 'admin';
 
 type Tab = { key: string; label: string; href: string; count: number | null; alert?: boolean; items?: { label: string; href: string }[] };
 
-// Admins reach Tasks from the top app bar now (Manage > Tasks) and don't
-// render this tab, so skip the query that only fed its badge count.
-const tasks = isAdmin ? [] : await getPipelineTasks(supabase, person);
+const counts = await (Astro.locals.tabs ?? loadTabData(supabase, person));
+const { tasks, leadsAPaper } = counts;
 const taskTab: Tab = {
   key: 'tasks',
   label: 'Tasks',
@@ -31,54 +29,16 @@ const taskTab: Tab = {
   alert: tasks.some((t) => t.urgent),
 };
 
-// Admins see totals; members see only their own papers in each phase.
-const phaseCount = (phase: string) => {
-  let q = supabase
-    .from(isAdmin ? 'projects' : 'project_list')
-    .select('id', { count: 'exact', head: true })
-    .eq('phase', phase)
-    .is('archived_at', null)
-    .is('hidden_at', null)
-    .is('deleted_at', null);
-  return isAdmin ? q : scopeProjects(q, person);
-};
-
-// Admin only: journal-phase projects split into "still at a journal" vs "published".
-const journalStageCount = (op: 'eq' | 'neq') =>
-  supabase
-    .from('projects')
-    .select('id', { count: 'exact', head: true })
-    .eq('phase', 'journal')
-    .is('archived_at', null)
-    .is('hidden_at', null)
-    .is('deleted_at', null)
-    [op]('stage', 'published');
-
-// First authors (leads) of an open paper can ask for helpers on it.
-const leadsAPaper = isAdmin
-  ? false
-  : ((await supabase.from('projects').select('id', { count: 'exact', head: true })
-      .eq('lead_id', person.id).is('archived_at', null).is('deleted_at', null)).count ?? 0) > 0;
-
-const [confN, ongoingN, subsN, pubN] = await Promise.all([
-  isAdmin
-    ? supabase.from('conferences').select('id', { count: 'exact', head: true })
-    : phaseCount('conference'),
-  phaseCount('manuscript'),
-  isAdmin ? journalStageCount('neq') : phaseCount('journal'),
-  isAdmin ? journalStageCount('eq') : Promise.resolve({ count: null }),
-]);
-
 const flashOk = Astro.url.searchParams.get('ok');
 const flashErr = Astro.url.searchParams.get('err');
 
 const tabs: Tab[] = [
-  { key: 'conferences', label: 'Conferences', href: '/pipeline/conferences', count: confN.count ?? null },
-  { key: 'ongoing', label: 'Ongoing', href: '/pipeline/ongoing', count: ongoingN.count ?? null },
-  { key: 'submissions', label: 'Submissions', href: '/pipeline/submissions', count: subsN.count ?? null },
+  { key: 'conferences', label: 'Conferences', href: '/pipeline/conferences', count: counts.conferences },
+  { key: 'ongoing', label: 'Ongoing', href: '/pipeline/ongoing', count: counts.ongoing },
+  { key: 'submissions', label: 'Submissions', href: '/pipeline/submissions', count: counts.submissions },
   ...(isAdmin
     ? [
-        { key: 'published', label: 'Published', href: '/pipeline/published', count: pubN.count ?? null },
+        { key: 'published', label: 'Published', href: '/pipeline/published', count: counts.published },
         // Analysis lives under Manage in the app bar.
       ]
     : []),
@@ -116,9 +76,7 @@ const tabs: Tab[] = [
     <link rel="icon" href="/favicon.png" type="image/png" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#141412" media="(prefers-color-scheme: dark)" />
-    <FontLinks />
-    {/* Internal pages run on Merriweather Sans; Archivo stays for the public site. */}
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather+Sans:ital,wght@0,300..800;1,300..800&display=swap" />
+    <InternalFonts />
   </head>
   <body class="pl-body">
     <AppBar

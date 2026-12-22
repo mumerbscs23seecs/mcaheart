@@ -21,96 +21,110 @@ const { data: p } = await supabase.from('project_list').select('*').eq('id', id)
 if (!p) return Astro.redirect('/pipeline/conferences', 302);
 if (!personOnProject(p, person)) return Astro.redirect('/pipeline/conferences', 302);
 
-const { data: allConferences } = await supabase
-  .from('conferences')
-  .select('name,abstract_deadline')
-  .order('abstract_deadline', { ascending: false });
-
 const teamMemberIds: string[] = p.team_member_ids ?? [];
 const ids = [p.lead_id, p.analyst_id, p.colead_id, p.presenter_id, p.corresponding_id, ...teamMemberIds].filter(Boolean);
-const { data: peopleRows } = ids.length
-  ? await supabase.from('people').select('id,full_name,email').in('id', ids)
-  : { data: [] };
+// Each conference entry has its own status once conference-tracks.sql is run.
+const CONF_SELECT = 'id,outcome,submitted_on,decided_on,recycled_from,conference:conferences(name),presenter:people!conference_attempts_presenter_id_fkey(full_name)';
+const confQuery = (cols: string) =>
+  supabase.from('conference_attempts').select(cols).eq('project_id', id)
+    .order('submitted_on', { ascending: false }).order('id', { ascending: false }) as any;
+const canReview = isAdmin || person.id === p.lead_id || person.id === p.colead_id;
+// The first author can change the analyst; admins can also add or remove one.
+const isLeadHere = person.id === p.lead_id;
+const canSetAnalyst = !p.archived_at && (isAdmin || isLeadHere);
+// Opened from a conference's own page (?from=): the back link carries its name.
+const from = Astro.url.searchParams.get('from') ?? '';
+const fromConfId = from.match(/^\/pipeline\/conferences\/([0-9a-f-]{36})$/i)?.[1];
+const none = { data: [] as any[] };
+
+// Everything that only needs the paper itself, asked for together.
+const [
+  { data: allConferences }, { data: peopleRows }, confRes, { data: journalAttempts }, { data: projectMentees },
+  { data: asgRows, error: asgErr }, helpRes, candRes, { data: analystPool }, { data: history }, { data: requests }, fromConfRes,
+] = await Promise.all([
+  supabase.from('conferences').select('name,abstract_deadline').order('abstract_deadline', { ascending: false }),
+  ids.length ? supabase.from('people').select('id,full_name,email').in('id', ids) : none,
+  confQuery(`${CONF_SELECT},status,moved_to,status_changed_at`),
+  supabase
+    .from('journal_attempts')
+    .select('id,journal,outcome,submitted_on,decided_on,revision_round')
+    .eq('project_id', id)
+    .order('submitted_on', { ascending: false })
+    .order('id', { ascending: false }),
+  supabase
+    .from('project_mentees')
+    .select('person_id,rating,rating_note,rated_at,assigned_at,person:people(full_name,email)')
+    .eq('project_id', id)
+    .order('assigned_at'),
+  // Help on the paper (add-help-and-learning.sql): who was appointed, in what
+  // role, when it's due, and their AI disclosure once done. The database only
+  // returns rows to admins, the paper's lead / co-lead, and the person themself.
+  supabase.from('assignments').select(ASSIGNMENT_COLS).eq('project_id', id).order('assigned_at'),
+  canReview ? supabase.from('help_requests').select(HELP_COLS).eq('project_id', id).is('closed_at', null).order('created_at') : none,
+  // Admin: anyone active can be put on the paper.
+  isAdmin && !p.archived_at
+    ? supabase.from('people').select('id,full_name,is_mentee,flag_status,membership_status').eq('active', true).neq('role', 'viewer').order('full_name')
+    : none,
+  canSetAnalyst ? supabase.from('people').select('id,full_name,expertise').eq('active', true).neq('role', 'viewer').order('full_name') : none,
+  supabase
+    .from('project_history')
+    .select('at,label,actor,kind,detail')
+    .eq('project_id', id)
+    .order('at', { ascending: false })
+    .limit(60),
+  supabase
+    .from('stage_change_requests')
+    .select('id,requested_by,from_phase,from_stage,to_stage,note,review_url,status,decide_note,decided_at,created_at')
+    .eq('project_id', id)
+    .order('created_at', { ascending: false })
+    .limit(12),
+  fromConfId ? supabase.from('conferences').select('name').eq('id', fromConfId).maybeSingle() : { data: null },
+]);
+const confTracks = !confRes.error;
+const confAttempts: any[] | null = confTracks ? confRes.data : (await confQuery(CONF_SELECT)).data;
+const helpReady = !asgErr;
+const assignments = (asgRows ?? []) as Assignment[];
+const teamIds = [...new Set([...assignments.map((a) => a.person_id), ...(projectMentees ?? []).map((pm: any) => pm.person_id)])];
+const reqIds = [...new Set((requests ?? []).map((r: any) => r.requested_by))];
+
+// Then what depends on those answers.
+const [{ ready: reviewsReady, reviews: projectReviews }, { data: teamPeople }, { data: reqPeople }] = await Promise.all([
+  // Private mentee reviews (add-mentee-reviews.sql). The database only returns
+  // them to admins and this paper's lead / co-lead; everyone else gets none.
+  // `reviewsReady` is false until that SQL has been run - the old one-number
+  // rating below stays in use until then.
+  (projectMentees ?? []).length ? listReviews(supabase, { projectId: id }) : { ready: false, reviews: [] },
+  teamIds.length ? supabase.from('people').select('id,full_name,email,is_mentee').in('id', teamIds) : none,
+  reqIds.length ? supabase.from('people').select('id,full_name').in('id', reqIds) : none,
+]);
+
 const who = new Map((peopleRows ?? []).map((r: any) => [r.id, r]));
 const teamMembers = teamMemberIds.map((id) => who.get(id)).filter(Boolean) as { id: string; full_name: string }[];
 
 
-// Each conference entry has its own status once conference-tracks.sql is run.
-const CONF_SELECT = 'id,outcome,submitted_on,decided_on,recycled_from,conference:conferences(name),presenter:people!conference_attempts_presenter_id_fkey(full_name)';
-let { data: confAttempts, error: confErr } = await supabase
-  .from('conference_attempts')
-  .select(`${CONF_SELECT},status,moved_to,status_changed_at`)
-  .eq('project_id', id)
-  .order('submitted_on', { ascending: false })
-  .order('id', { ascending: false });
-const confTracks = !confErr;
-if (confErr) {
-  ({ data: confAttempts } = await supabase.from('conference_attempts').select(CONF_SELECT).eq('project_id', id)
-    .order('submitted_on', { ascending: false }).order('id', { ascending: false }));
-}
 const DECIDED = ['accepted', 'rejected', 'not_sent'];
 const pendingAttempt = (confAttempts ?? []).find((a: any) => (confTracks ? !DECIDED.includes(a.status) : a.outcome == null));
 const CONF_STATUS = stagesFor('conference');
 const confLabel = (code: string) => CONF_STATUS.find((s: any) => s.code === code)?.label ?? code;
 
-const { data: journalAttempts } = await supabase
-  .from('journal_attempts')
-  .select('id,journal,outcome,submitted_on,decided_on,revision_round')
-  .eq('project_id', id)
-  .order('submitted_on', { ascending: false })
-  .order('id', { ascending: false });
 // journalAttempts is newest-first now, so the first open one is the current attempt.
 const openJournalAttempt = (journalAttempts ?? []).find((a: any) => a.outcome == null);
 
-const { data: projectMentees } = await supabase
-  .from('project_mentees')
-  .select('person_id,rating,rating_note,rated_at,assigned_at,person:people(full_name,email)')
-  .eq('project_id', id)
-  .order('assigned_at');
 const projectComplete = Boolean(p.archived_at) || (p.phase === 'journal' && p.stage === 'published');
 const canRateMentees = (person.id === p.lead_id || person.id === p.colead_id || isAdmin) && projectComplete;
 
-// Private mentee reviews (add-mentee-reviews.sql). The database only returns
-// them to admins and this paper's lead / co-lead; everyone else gets none.
-// `reviewsReady` is false until that SQL has been run - the old one-number
-// rating below stays in use until then.
-const canReview = isAdmin || person.id === p.lead_id || person.id === p.colead_id;
-const { ready: reviewsReady, reviews: projectReviews } = (projectMentees ?? []).length
-  ? await listReviews(supabase, { projectId: id })
-  : { ready: false, reviews: [] };
 const reviewerIds = [...new Set(projectReviews.map((r) => r.reviewer_id).filter(Boolean))] as string[];
 const { data: reviewerRows } = reviewerIds.length
   ? await supabaseAdmin().from('people').select('id,full_name').in('id', reviewerIds)
   : { data: [] };
 const reviewerNames = new Map<string, string>((reviewerRows ?? []).map((r: any) => [r.id, r.full_name]));
 
-// Help on the paper (add-help-and-learning.sql): who was appointed, in what
-// role, when it's due, and their AI disclosure once done. The database only
-// returns rows to admins, the paper's lead / co-lead, and the person themself.
-const { data: asgRows, error: asgErr } = await supabase.from('assignments').select(ASSIGNMENT_COLS).eq('project_id', id).order('assigned_at');
-const helpReady = !asgErr;
-const assignments = (asgRows ?? []) as Assignment[];
 const myParts = assignments.filter((a) => a.person_id === person.id);
-const { data: helpRows } = helpReady && canReview
-  ? await supabase.from('help_requests').select(HELP_COLS).eq('project_id', id).is('closed_at', null).order('created_at')
-  : { data: [] };
-const openHelp = (helpRows ?? []) as HelpRequest[];
-const teamIds = [...new Set([...assignments.map((a) => a.person_id), ...(projectMentees ?? []).map((pm: any) => pm.person_id)])];
-const { data: teamPeople } = teamIds.length ? await supabase.from('people').select('id,full_name,email,is_mentee').in('id', teamIds) : { data: [] };
+const openHelp = (helpReady ? helpRes.data ?? [] : []) as HelpRequest[];
 const teamWho = new Map((teamPeople ?? []).map((r: any) => [r.id, r]));
 const partsOf = (pid: string) => assignments.filter((a) => a.person_id === pid);
-// Admin: anyone active can be put on the paper.
-const { data: candRows } = isAdmin && helpReady && !p.archived_at
-  ? await supabase.from('people').select('id,full_name,is_mentee,flag_status,membership_status').eq('active', true).neq('role', 'viewer').order('full_name')
-  : { data: [] };
-const candidates = (candRows ?? []).filter((c: any) => c.id !== p.lead_id && c.flag_status !== 'blacklisted' && (c.membership_status ?? 'active') === 'active');
+const candidates = (helpReady ? candRes.data ?? [] : []).filter((c: any) => c.id !== p.lead_id && c.flag_status !== 'blacklisted' && (c.membership_status ?? 'active') === 'active');
 const filledOf = (reqId: string) => assignments.filter((a) => a.request_id === reqId).length;
-const isLeadHere = person.id === p.lead_id;
-// The first author can change the analyst; admins can also add or remove one.
-const canSetAnalyst = !p.archived_at && (isAdmin || isLeadHere);
-const { data: analystPool } = canSetAnalyst
-  ? await supabase.from('people').select('id,full_name,expertise').eq('active', true).neq('role', 'viewer').order('full_name')
-  : { data: [] };
 // TriNetX and NIS/NRD papers list people with that analysis skill first;
 // other papers (DMC PCI and the rest) list anyone with an analysis skill.
 const analysisSkill = p.study_type === 'TriNetX' ? 'Analysis for TriNetX' : p.study_type === 'NIS' || p.study_type === 'NRD' ? 'Analysis for NIS/NRD' : null;
@@ -119,28 +133,12 @@ const skilledAnalysts = (analystPool ?? []).filter((x: any) => isSkilled(x) && x
 const otherPeople = (analystPool ?? []).filter((x: any) => !isSkilled(x) && x.id !== p.analyst_id);
 const analystGroup = p.study_type === 'TriNetX' ? 'TriNetX analysts' : analysisSkill ? 'NIS / NRD analysts' : 'Analysts';
 
-const { data: history } = await supabase
-  .from('project_history')
-  .select('at,label,actor,kind,detail')
-  .eq('project_id', id)
-  .order('at', { ascending: false })
-  .limit(60);
 // What a history line says: a coordinator's corrected wording first, then the
 // system's own note (e.g. "Title: A -> B"), then the standard label.
 const historyText = (h: any) => h.detail?.label_override || h.detail?.system || h.label;
 // Admins and the paper's lead edit everything from one page (/edit).
 const canEditPaper = isAdmin || (person.id === p.lead_id && !p.archived_at);
 
-const { data: requests } = await supabase
-  .from('stage_change_requests')
-  .select('id,requested_by,from_phase,from_stage,to_stage,note,review_url,status,decide_note,decided_at,created_at')
-  .eq('project_id', id)
-  .order('created_at', { ascending: false })
-  .limit(12);
-const reqIds = [...new Set((requests ?? []).map((r: any) => r.requested_by))];
-const { data: reqPeople } = reqIds.length
-  ? await supabase.from('people').select('id,full_name').in('id', reqIds)
-  : { data: [] };
 const reqName = new Map((reqPeople ?? []).map((r: any) => [r.id, r.full_name]));
 const pendingReqs = (requests ?? []).filter((r: any) => r.status === 'pending');
 const myPending = pendingReqs.find((r: any) => r.requested_by === person.id);
@@ -167,16 +165,13 @@ const activeTab = phaseTab;
 // Back link: to the page the paper was opened from when that page says so
 // (?from=, only ever a workflow path - e.g. a conference's own page), otherwise
 // to the list for the paper's current phase.
-const from = Astro.url.searchParams.get('from') ?? '';
 const fromOk = /^\/pipeline\/[a-z0-9/_-]*$/i.test(from);
 let backHref = `/pipeline/${phaseTab}`;
 let backLabel = phaseTab[0].toUpperCase() + phaseTab.slice(1);
 if (fromOk) {
   backHref = from;
-  const confId = from.match(/^\/pipeline\/conferences\/([0-9a-f-]{36})$/i)?.[1];
-  if (confId) {
-    const { data: fromConf } = await supabase.from('conferences').select('name').eq('id', confId).maybeSingle();
-    backLabel = fromConf?.name ?? 'Conference';
+  if (fromConfId) {
+    backLabel = (fromConfRes.data as any)?.name ?? 'Conference';
   } else {
     const seg = from.split('/')[2] ?? '';
     backLabel = seg ? seg[0].toUpperCase() + seg.slice(1) : backLabel;
@@ -210,7 +205,6 @@ const peopleRows2: { label: string; name: string | null }[] = [
 ---
 
 <PipelineLayout title={p.title} active={activeTab} journals>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather+Sans:wght@400;500;600;700&display=swap" />
   <div class="cv pd">
   <a class="pd-back" href={backHref}>{backLabel}</a>
 

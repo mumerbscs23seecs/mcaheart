@@ -49,7 +49,7 @@ const { name, label, roster, selectedId = null, selectedName = null, placeholder
     <p class="ppick__create-err" data-ppick-create-err hidden></p>
   </div>
 
-  <script type="application/json" data-ppick-roster set:html={JSON.stringify(roster)} />
+  <script type="application/json" data-ppick-roster set:html={JSON.stringify(roster).replace(/</g, '\\u003c')} />
 </div>
 
 <style>
@@ -72,15 +72,15 @@ const { name, label, roster, selectedId = null, selectedName = null, placeholder
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   }
   .ppick__menu[hidden] { display: none; }
-  .ppick__opt {
+  .ppick__menu :global(.ppick__opt) {
     padding: 7px 9px;
     font-size: 0.85rem;
     border-radius: 4px;
     cursor: pointer;
   }
-  .ppick__opt:hover { background: var(--bg-tint, #f4f2ee); }
-  .ppick__opt--muted { color: var(--text-muted, #595959); font-style: italic; }
-  .ppick__opt--new { color: var(--pl-accent, var(--blue)); font-weight: 600; border-top: 1px solid var(--border-soft, #eee); margin-top: 2px; }
+  .ppick__menu :global(.ppick__opt:hover) { background: var(--bg-tint, #f4f2ee); }
+  .ppick__menu :global(.ppick__opt--muted) { color: var(--text-muted, #595959); font-style: italic; }
+  .ppick__menu :global(.ppick__opt--new) { color: var(--pl-accent, var(--blue)); font-weight: 600; border-top: 1px solid var(--border-soft, #eee); margin-top: 2px; }
 
   .ppick__create {
     margin-top: 8px;

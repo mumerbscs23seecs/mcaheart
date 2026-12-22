@@ -1,0 +1,79 @@
+---
+// "Add a paper": the same quiet button and small form on Conferences, Ongoing
+// and Submissions. Title, type, lead and analyst are always here; what differs
+// per page (stage, conference, journal) goes in the slot.
+import PeoplePicker from '../PeoplePicker.astro';
+import { icon } from '../../lib/calm';
+import { STUDY_TYPES } from '../../lib/lifecycle.mjs';
+
+interface Props {
+  /** One line under the heading: where the paper lands. */
+  sub: string;
+  roster: { id: string; full_name: string }[];
+}
+const { sub, roster } = Astro.props;
+---
+
+<button type="button" class="cv-btn ap-open" data-ap-open><Fragment set:html={icon('plus')} /> Add a paper</button>
+
+<dialog class="cv-dialog ap" data-ap aria-labelledby="ap-title">
+  <form method="post">
+    <input type="hidden" name="action" value="add-paper" />
+    <div class="cv-dialog__head">
+      <div>
+        <h2 class="cv-dialog__title" id="ap-title">Add a paper</h2>
+        <p class="cv-dialog__sub">{sub}</p>
+      </div>
+      <button type="button" class="cv-ib" data-ap-close aria-label="Close"><Fragment set:html={icon('x')} /></button>
+    </div>
+    <div class="cv-dialog__body">
+      <label class="cv-field"><span>Title</span><input name="title" required autocomplete="off" placeholder="Paper title" /></label>
+      <label class="cv-field"><span>Study type</span>
+        <select name="study_type" required>
+          <option value="" selected disabled>Choose one</option>
+          {STUDY_TYPES.map((t: string) => <option value={t}>{t}</option>)}
+        </select>
+      </label>
+      <div class="cv-row2">
+        <PeoplePicker name="lead_id" label="Lead (optional)" roster={roster} />
+        <PeoplePicker name="analyst_id" label="Analyst (optional)" roster={roster} />
+      </div>
+      <slot />
+    </div>
+    <div class="cv-dialog__foot">
+      <button type="button" class="cv-btn" data-ap-close>Cancel</button>
+      <button type="submit" class="cv-btn cv-btn--pri">Add paper</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  const dlg = document.querySelector<HTMLDialogElement>('[data-ap]');
+  document.querySelector('[data-ap-open]')?.addEventListener('click', () => {
+    dlg?.showModal();
+    dlg?.querySelector<HTMLInputElement>('[name="title"]')?.focus();
+  });
+  dlg?.querySelectorAll('[data-ap-close]').forEach((b) => b.addEventListener('click', () => dlg.close()));
+  // A click on the dimmed page closes it, but only while nothing has been typed.
+  dlg?.addEventListener('mousedown', (e) => {
+    if (e.target === dlg && !dlg.querySelector<HTMLInputElement>('[name="title"]')?.value.trim()) dlg.close();
+  });
+  dlg?.querySelector('form')?.addEventListener('submit', (e) => {
+    const go = (e.currentTarget as HTMLFormElement).querySelector<HTMLButtonElement>('[type="submit"]');
+    if (go) { go.disabled = true; go.textContent = 'Adding…'; }
+  });
+</script>
+
+<style is:global>
+
+  /* The name suggestions hang below their box, so the form must not clip them. */
+  @media (min-height: 660px) { .ap, .ap .cv-dialog__body { overflow: visible; } }
+  /* The people boxes use the workflow's older field style: match the rest of the form. */
+  .ap .pl-field { margin: 0; gap: 6px; min-width: 0; }
+  .ap .pl-field > span { font: inherit; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--cv-ink); }
+  .ap .pl-field input { width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--cv-line); border-radius: 8px; background: var(--cv-bg); font-size: 0.9375rem; color: var(--cv-ink); outline: none; }
+  .ap .pl-field input:focus { border-color: var(--cv-accent); box-shadow: 0 0 0 3px var(--cv-tint); }
+  .ap .pl-field ::placeholder { opacity: 0.45; }
+  .ap .ppick__menu { max-height: 190px; border-color: var(--cv-line); border-radius: 8px; background: var(--cv-bg); }
+  .ap .ppick__create { border-color: var(--cv-line); border-radius: 8px; background: var(--cv-soft); }
+</style>

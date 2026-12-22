@@ -13,7 +13,6 @@ interface Props {
 const { title, count, placeholder = 'Filter' } = Astro.props;
 ---
 
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather+Sans:wght@400;500;600;700&display=swap" />
 
 <div class="cv-bar">
   {title && <h1 class="cv-h1">{title} {typeof count === 'number' && <span>({count})</span>}</h1>}

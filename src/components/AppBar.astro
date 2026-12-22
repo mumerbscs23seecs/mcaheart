@@ -1,12 +1,5 @@
 ---
-import { pendingIdeaCount, ideaGroupsToMakeCount } from '../lib/ideas';
-import { openHelpCount } from '../lib/appoint';
-import { pendingApplicationCount, whatsappToAddCount } from '../lib/applications';
-import { unreadRequestCount } from '../lib/requests';
-import { hiddenProjectCount } from '../lib/hidden-papers';
-import { deletedProjectCount } from '../lib/deleted-papers';
-import { supabaseAdmin } from '../lib/supabase';
-import { getNotifications } from '../lib/notifications';
+import { loadBarData } from '../lib/bar-data';
 import ThemeToggle from './ThemeToggle.astro';
 import LogoMark from './LogoMark.astro';
 
@@ -21,37 +14,10 @@ const { active, name, role, email } = Astro.props;
 const isAdmin = role === 'admin';
 const nameLetters = name.split(/\s+/).map((w) => w.match(/[A-Za-z]/)?.[0]).filter(Boolean) as string[];
 const initials = ((nameLetters[0] ?? '?') + (nameLetters.length > 1 ? nameLetters[nameLetters.length - 1] : '')).toUpperCase();
-const { items: notifs, unread } = await getNotifications(email);
+const {
+  items: notifs, unread, pendingIdeas, pendingApps, unreadRequests, hiddenCount, deletedCount, whatsappCount, helpCount, analysisCount,
+} = await (Astro.locals.bar ?? loadBarData(Astro.locals.person));
 const fmtNotif = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-
-// These three now hit Supabase (applications/ideas/contact_requests tables) -
-// if the migration SQL hasn't been run yet, they throw. AppBar renders on
-// every single admin page, so letting that propagate would 500 the entire
-// admin area over one missing badge count. Degrade to 0 instead.
-const safeCount = async (fn: () => Promise<number>) => {
-  try {
-    return await fn();
-  } catch {
-    return 0;
-  }
-};
-const pendingIdeas = isAdmin ? await safeCount(pendingIdeaCount) : 0;
-const pendingApps = isAdmin ? await safeCount(pendingApplicationCount) : 0;
-const unreadRequests = isAdmin ? await safeCount(unreadRequestCount) : 0;
-const hiddenCount = isAdmin ? await safeCount(hiddenProjectCount) : 0;
-const deletedCount = isAdmin ? await safeCount(deletedProjectCount) : 0;
-const whatsappCount = isAdmin ? (await safeCount(whatsappToAddCount)) + (await safeCount(ideaGroupsToMakeCount)) : 0;
-const helpCount = isAdmin ? await safeCount(openHelpCount) : 0;
-// Database papers still waiting for an analyst (shown on Manage > Analysis).
-const analysisCount = isAdmin
-  ? await safeCount(async () => {
-      const { count, error } = await supabaseAdmin().from('projects').select('id', { count: 'exact', head: true })
-        .in('study_type', ['TriNetX', 'NIS', 'NRD', 'DMC PCI']).is('analyst_id', null).neq('stage', 'published')
-        .is('archived_at', null).is('hidden_at', null).is('deleted_at', null);
-      if (error) throw error;
-      return count ?? 0;
-    })
-  : 0;
 
 // Two kinds of entry: a plain link, or a dropdown ('menu') grouping a few
 // related pages - Review (things waiting on a decision) and Manage

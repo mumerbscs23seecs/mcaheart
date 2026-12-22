@@ -25,10 +25,8 @@ async function personId(email: string): Promise<string | null> {
   return data?.id ?? null;
 }
 
-export async function getNotifications(email: string): Promise<{ items: Notif[]; unread: number }> {
+export async function notificationsFor(id: string): Promise<{ items: Notif[]; unread: number }> {
   try {
-    const id = await personId(email);
-    if (!id) return { items: [], unread: 0 };
     const { data } = await supabaseAdmin()
       .from('notifications')
       .select('id,kind,title,body,link,read_at,created_at')

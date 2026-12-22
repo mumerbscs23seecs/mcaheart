@@ -24,8 +24,10 @@ async function giveLogin(email: string): Promise<string> {
     return ` Their login could not be set up (${err instanceof Error ? err.message : 'unknown error'}): use "Starting password" on the Members page.`;
   }
 }
+import ApplicantStats from '../../components/ApplicantStats.astro';
 import ListFilter from '../../components/ListFilter.astro';
 import { SKILLS, skillsFromApplication } from '../../lib/skills';
+import { JOB_STATUSES } from '../../lib/recruitment-schema';
 
 export const prerender = false;
 
@@ -201,7 +203,7 @@ if (Astro.request.method === 'POST') {
             menteeNote = mentErr ? ` Could not add them as a member: ${mentErr.message}` : await giveLogin(app.email);
           }
         }
-        const verb = it.decision === 'approved' ? 'Approved' : it.decision === 'withheld' ? 'Withheld' : 'Declined';
+        const verb = STATUS_DONE[it.decision];
         batchResults.push(batchNoEmail
           ? { name: it.name, tone: menteeNote ? 'error' : 'ok', text: `${verb}, no email sent.${menteeNote}` }
           : emailed
@@ -278,7 +280,7 @@ if (Astro.request.method === 'POST') {
           menteeNote = mentErr ? ` Added, but could not add them as a member: ${mentErr.message}` : await giveLogin(app.email);
         }
       }
-      const verb = decision === 'approved' ? 'Approved' : decision === 'withheld' ? 'Withheld' : 'Declined';
+      const verb = STATUS_DONE[decision];
       flash = noEmail
         ? { tone: 'ok', text: `${verb}, no email sent.${menteeNote}` }
         : emailed
@@ -291,14 +293,29 @@ if (Astro.request.method === 'POST') {
 let apps: Awaited<ReturnType<typeof listApplications>> = [];
 let dbReady = false;
 let dbError = '';
-try {
-  apps = await listApplications();
-  dbReady = true;
-} catch (err) {
-  dbError = err instanceof Error ? err.message : 'Could not load applications.';
-}
-const pending = apps.filter(isOpen).length;
-const { ready: votesReady, map: allVotes } = await loadVotes();
+const [, { ready: votesReady, map: allVotes }, { data: rosterRows }] = await Promise.all([
+  listApplications().then(
+    (list) => { apps = list; dbReady = true; },
+    (err) => { dbError = err instanceof Error ? err.message : 'Could not load applications.'; },
+  ),
+  loadVotes(),
+  // CC / BCC suggestions for the decision email: everyone active with a real email.
+  supabaseAdmin().from('people').select('full_name,email').eq('active', true).order('full_name'),
+]);
+// The numbers in "Show statistics". Rates are out of final decisions
+// (accepted + rejected), the same way conference acceptance is worked out.
+const statSet = (key: string, label: string, days = Infinity) => {
+  const list = apps.filter((a) => Date.now() - a.submittedAt <= days * 86_400_000);
+  return {
+    key, label, total: list.length,
+    accepted: list.filter((a) => a.status === 'approved').length,
+    rejected: list.filter((a) => a.status === 'declined').length,
+    awaiting: list.filter(isOpen).length,
+    held: list.filter((a) => a.status === 'withheld' && !backFromHold(a)).length,
+  };
+};
+const stats = [statSet('all', 'All time'), statSet('90', 'Last 3 months', 90), statSet('30', 'Last 30 days', 30)];
+const stageKey = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 const statusById = new Map(apps.map((a) => [a.id, a]));
 const votes = { get: (id: string): VoteSet | undefined => { const a = statusById.get(id); return a ? currentVotes(allVotes.get(id), a) : allVotes.get(id); } };
 const voteCount = (id: string) => REVIEWERS.filter((r) => votes.get(id)?.[r.key]).length;
@@ -327,12 +344,14 @@ const detailRows = (a: (typeof apps)[number]): Array<[string, string]> => [
   ['How they heard about MCA', a.referralSource],
 ];
 
-// CC / BCC suggestions for the decision email: everyone active with a real email.
-const { data: rosterRows } = await supabaseAdmin().from('people').select('full_name,email').eq('active', true).order('full_name');
 const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.endsWith('@import.invalid'));
 ---
 
-<AppLayout title="Applicants" heading="Lab applicants" user={me} active="applicants">
+<AppLayout title="Applicants" user={me} active="applicants">
+  <div class="adm-top">
+    <h1 class="app__heading">Lab applicants</h1>
+    {apps.length > 0 && <ApplicantStats sets={stats} />}
+  </div>
   <div class="adm">
     {flash && (
       <div class:list={['adm-flash', `adm-flash--${flash.tone}`]} role="status">
@@ -474,21 +493,21 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
       </div>
     ) : (
       <>
-    <p class="ideas__count"><strong>{pending}</strong> awaiting review · {apps.length} total</p>
-
     <ListFilter
       noun="applicants"
       searchLabel="Search name, email or expertise"
       filters={[
-        { key: 'status', label: 'Status', options: [
-          { value: 'pending', label: 'Pending' }, { value: 'back', label: 'Back from hold' }, { value: 'approved', label: 'Approved' },
-          { value: 'withheld', label: 'Withheld' }, { value: 'declined', label: 'Declined' },
+        { key: 'status', label: 'Decision', options: [
+          { value: 'pending', label: 'Awaiting review' }, { value: 'approved', label: 'Accepted' },
+          { value: 'withheld', label: 'On hold' }, { value: 'declined', label: 'Rejected' },
         ] },
         ...(votesReady ? [{ key: 'votes', label: 'Votes', options: [
           ...(myReviewer ? [{ value: 'mine', label: 'Needs my vote' }] : []),
           { value: 'waiting', label: 'Waiting for a vote' },
           { value: 'ready', label: 'Ready to send' },
+          { value: 'back', label: 'Back from hold' },
         ] }] : []),
+        { key: 'stage', label: 'Career stage', options: JOB_STATUSES.map((j) => ({ value: stageKey(j), label: j })) },
       ]}
     />
 
@@ -499,21 +518,23 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
         <details class="idea" open={a.id === openId}
           data-lf-item
           data-lf-text={`${a.name} ${a.email} ${a.expertise} ${a.jobStatus}`.toLowerCase()}
-          data-lf-status={backFromHold(a) ? 'pending back' : a.status}
+          data-lf-status={backFromHold(a) ? 'pending' : a.status}
+          data-lf-stage={stageKey(a.jobStatus)}
           data-lf-votes={!isOpen(a) || !votesReady ? '' : [
             scoreVotes(votes.get(a.id)) ? 'ready' : 'waiting',
             myReviewer && !votes.get(a.id)?.[myReviewer] ? 'mine' : '',
+            backFromHold(a) ? 'back' : '',
           ].filter(Boolean).join(' ')}
           data-lf-days={Math.floor((Date.now() - a.submittedAt) / 86_400_000)}>
           <summary class="idea__summary ar">
-            <span class="idea__title">{a.name}</span>
+            <span class="idea__title">
+              {a.name}
+              {backFromHold(a) && <span class="ar__hold" role="img" aria-label={`On hold, back after ${HOLD_DAYS / 7} weeks`} data-tip={`On hold, back after ${HOLD_DAYS / 7} weeks`}></span>}
+            </span>
             <span class="idea__meta">
               {a.jobStatus} · {a.expertise} · {ago(a.submittedAt)}
             </span>
             <span class="ar__side">
-              {backFromHold(a) && (
-                <span class="ar__status ar__status--withheld" title={`On hold since ${dayMonth(a.reviewedAt)}`}>Back after {HOLD_DAYS / 7} weeks on hold</span>
-              )}
               {!isOpen(a) && (
                 <span class:list={['ar__status', `ar__status--${a.status}`]}>{a.status === 'withheld' ? `On hold until ${dayMonth(holdEndsAt(a))}` : STATUS_DONE[a.status as Decision]}</span>
               )}
@@ -665,7 +686,7 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
               </form>
             ) : (
               <div class:list={['idea__decision', `idea__decision--${a.status}`]}>
-                <p><strong>{a.status === 'approved' ? 'Approved' : a.status === 'withheld' ? 'Withheld' : 'Declined'}</strong> by {a.reviewedBy} · {fmtDate(a.reviewedAt)}</p>
+                <p><strong>{a.status === 'withheld' ? 'Put on hold' : STATUS_DONE[a.status as Decision]}</strong> by {a.reviewedBy} · {fmtDate(a.reviewedAt)}</p>
                 {a.status === 'withheld' && <p class="adm-hint">Comes back for a fresh vote on {dayMonth(holdEndsAt(a))}.</p>}
                 {a.decisionNote && <p class="idea__decision-note">“{a.decisionNote}”</p>}
                 {(() => {
@@ -675,7 +696,7 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
                       <details class="resend__mail">
                         <summary>Show the email</summary>
                         <p class="resend__subj">To {a.email} · {sent.subject}</p>
-                        <iframe class="resend__frame" srcdoc={sent.html} title="Decision email" sandbox=""></iframe>
+                        <iframe class="resend__frame" data-email={sent.html} title="Decision email" sandbox=""></iframe>
                       </details>
                       <form method="post" class="resend" onsubmit={`return confirm('Send this decision email again to ${a.email}?')`}>
                         <input type="hidden" name="action" value="resend-email" />
@@ -786,6 +807,12 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
   });
   document.addEventListener('lf:change', update);
 
+  // A sent email is only drawn once its "Show the email" is opened.
+  document.querySelectorAll<HTMLDetailsElement>('.resend__mail').forEach((d) => d.addEventListener('toggle', () => {
+    const frame = d.querySelector<HTMLIFrameElement>('[data-email]');
+    if (d.open && frame && !frame.srcdoc) frame.srcdoc = frame.dataset.email!;
+  }));
+
   function update() {
     if (!bar || !sendForm || !sendText || !sendIds) return;
     // Only ticked rows that are still visible go to the review screen.
@@ -812,11 +839,22 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
 </script>
 
 <style>
+  .adm { gap: 14px; }
+
   /* ---------- applicant rows ---------- */
   .idea__summary.ar { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'title side chev' 'meta side chev'; grid-template-rows: auto 1fr; align-items: start; gap: 0.2rem 1.2rem; }
   .idea__summary.ar .idea__chev { align-self: center; }
   .ar__side { grid-area: side; display: flex; align-items: center; }
-  .ar__status { font-size: 0.78rem; font-weight: 700; padding: 0.3rem 0.65rem; }
+  /* Back from a six-week hold: a yellow dot by the name, the words on hover. */
+  .ar__hold { position: relative; display: inline-block; width: 10px; height: 10px; margin-left: 6px; border-radius: 50%; background: #eab308; }
+  .ar__hold::before { content: ''; position: absolute; inset: -8px; } /* easier to point at */
+  .ar__hold::after {
+    content: attr(data-tip); position: absolute; left: calc(100% + 9px); top: 50%; transform: translateY(-50%); padding: 5px 10px; border-radius: 7px;
+    background: var(--text-strong); color: var(--surface); font-size: 0.78rem; font-weight: 600; line-height: 1.2; white-space: nowrap;
+    opacity: 0; pointer-events: none; transition: opacity 0.12s;
+  }
+  .ar__hold:hover::after { opacity: 1; }
+  .ar__status { border-radius: 999px; font-size: 0.78rem; font-weight: 700; padding: 0.3rem 0.75rem; }
   .ar__status--approved { color: var(--ok); background: var(--ok-bg); }
   .ar__status--withheld { color: var(--warn); background: var(--warn-bg); }
   .ar__status--declined { color: var(--red); background: var(--red-wash); }
@@ -824,7 +862,7 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
   .quick__votes { display: inline-flex; gap: 0.3rem; transition: opacity 0.15s; }
   .quick__votes.is-saving { opacity: 0.6; pointer-events: none; }
   .quick__vote {
-    border: 0; padding: 0.42rem 0.85rem; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border);
+    border: 0; border-radius: 8px; padding: 0.42rem 0.85rem; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border);
     font: inherit; font-size: 0.8rem; font-weight: 700; color: var(--text); cursor: pointer;
     transition: background 0.12s, color 0.12s, box-shadow 0.12s;
   }
@@ -870,8 +908,6 @@ const copyRoster = (rosterRows ?? []).filter((r: any) => r.email && !r.email.end
   .bprev__mail summary { cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--blue); }
   .bprev__mail .mailprev__frame { margin-top: 0.5rem; }
   .bprev__actions { position: sticky; bottom: 0; background: var(--bg); padding: 0.7rem 0; border-top: 1px solid var(--border-soft); }
-  .ideas__count { font-size: 0.86rem; color: var(--text-muted); }
-  .ideas__count strong { color: var(--text-strong); }
   .ideas__list { display: grid; gap: 0.6rem; }
 
   .idea { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius-lg); overflow: hidden; }

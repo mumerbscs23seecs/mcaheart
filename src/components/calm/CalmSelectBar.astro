@@ -1,0 +1,302 @@
+---
+// Act on many papers at once. Rows carry a tick box (CalmPick); ticking one
+// brings up this bar. Every action asks first in a small dialog, then posts
+//   action=bulk, op, value, ids[]
+// to the page. Only ticked rows the filters still show are ever sent.
+//
+// `custom` actions send nothing themselves: the page listens for
+// document "sb:custom" and opens its own form.
+import { icon } from '../../lib/calm';
+
+interface Item { value: string; label: string; note?: string; color?: string }
+interface Ask { title: string; body: string; go: string; danger?: boolean }
+interface Action {
+  op: string;
+  label: string;
+  icon?: string;
+  /** Shown as a list to pick from; "{value}" in `ask` becomes the picked label. */
+  groups?: { heading?: string; items: Item[] }[];
+  /** "{n}" becomes "3 papers". */
+  ask?: Ask;
+  custom?: boolean;
+}
+interface Props {
+  actions: Action[];
+  /** Less common ones, under "More". */
+  more?: (Action & { danger?: boolean })[];
+}
+const { actions, more = [] } = Astro.props;
+const askAttrs = (a: Action) => ({
+  'data-sb-op': a.op,
+  'data-ask-title': a.ask?.title,
+  'data-ask-body': a.ask?.body,
+  'data-ask-go': a.ask?.go,
+  'data-ask-danger': a.ask?.danger ? '1' : undefined,
+  'data-custom': a.custom ? '1' : undefined,
+});
+---
+
+<div class="sb" data-sb role="toolbar" aria-label="Ticked papers" hidden>
+  <span class="sb__n"><b data-sb-count>0</b> selected</span>
+  <div class="sb__acts">
+    {actions.map((a) => a.groups ? (
+      <span class="sb__drop" data-sb-drop>
+        <button type="button" class="sb__btn" data-sb-toggle aria-haspopup="menu" aria-expanded="false">
+          {a.icon && <Fragment set:html={icon(a.icon)} />}{a.label}<i class="sb__chev" aria-hidden="true"></i>
+        </button>
+        <div class="sb__menu" role="menu" aria-label={a.label} data-sb-menu hidden>
+          {a.groups.filter((g) => g.items.length).map((g) => (
+            <>
+              {g.heading && <p class="sb__h">{g.heading}</p>}
+              {g.items.map((it) => (
+                <button type="button" class="sb__opt" role="menuitem" {...askAttrs(a)} data-value={it.value} data-label={it.label}>
+                  {it.color && <span class="sb__dot" style={`--c:${it.color}`}></span>}
+                  <span>{it.label}</span>
+                  {it.note && <small>{it.note}</small>}
+                </button>
+              ))}
+            </>
+          ))}
+        </div>
+      </span>
+    ) : (
+      <button type="button" class="sb__btn" {...askAttrs(a)}>{a.icon && <Fragment set:html={icon(a.icon)} />}{a.label}</button>
+    ))}
+    {more.length > 0 && (
+      <span class="sb__drop" data-sb-drop>
+        <button type="button" class="sb__btn" data-sb-toggle aria-haspopup="menu" aria-expanded="false">More<i class="sb__chev" aria-hidden="true"></i></button>
+        <div class="sb__menu sb__menu--end" role="menu" aria-label="More" data-sb-menu hidden>
+          {more.map((a) => (
+            <button type="button" class:list={['sb__opt', a.ask?.danger && 'is-danger']} role="menuitem" {...askAttrs(a)}>
+              {a.icon && <Fragment set:html={icon(a.icon)} />}<span>{a.label}</span>
+            </button>
+          ))}
+        </div>
+      </span>
+    )}
+  </div>
+  <button type="button" class="cv-ib sb__x" data-sb-clear aria-label="Clear the selection" title="Clear (Esc)"><Fragment set:html={icon('x')} /></button>
+</div>
+
+<dialog class="cv-dialog sb-ask" data-sb-ask aria-labelledby="sb-ask-t">
+  <form method="post">
+    <input type="hidden" name="action" value="bulk" />
+    <input type="hidden" name="op" />
+    <input type="hidden" name="value" />
+    <span data-sb-ids></span>
+    <div class="cv-dialog__head"><h2 class="cv-dialog__title" id="sb-ask-t" data-sb-ask-title></h2></div>
+    <div class="cv-dialog__body">
+      <p class="sb-ask__body" data-sb-ask-body></p>
+      <ul class="sb-ask__list" data-sb-ask-list></ul>
+    </div>
+    <div class="cv-dialog__foot">
+      <button type="button" class="cv-btn" data-sb-ask-no>Cancel</button>
+      <button type="submit" class="cv-btn cv-btn--pri" data-sb-ask-go></button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  const bar = document.querySelector<HTMLElement>('[data-sb]');
+  const ask = document.querySelector<HTMLDialogElement>('[data-sb-ask]');
+  if (bar && ask) {
+    const rowOf = (c: Element) => c.closest<HTMLElement>('[data-cv-row]');
+    const picks = () => [...document.querySelectorAll<HTMLInputElement>('[data-cv-pick]')];
+    const shown = () => picks().filter((c) => !rowOf(c)?.hidden);
+    const ticked = () => shown().filter((c) => c.checked);
+    const all = document.querySelector<HTMLInputElement>('[data-cv-pick-all]');
+    const count = bar.querySelector<HTMLElement>('[data-sb-count]')!;
+    const form = ask.querySelector('form')!;
+    const field = (n: string) => form.elements.namedItem(n) as HTMLInputElement;
+    const papers = (n: number) => `${n} paper${n === 1 ? '' : 's'}`;
+
+    const update = () => {
+      const n = ticked().length;
+      picks().forEach((c) => rowOf(c)?.classList.toggle('is-picked', c.checked));
+      if (n) count.textContent = String(n);
+      bar.hidden = n === 0;
+      if (!n) closeMenus();
+      if (all) {
+        const s = shown().length;
+        all.checked = n > 0 && n === s;
+        all.indeterminate = n > 0 && n < s;
+      }
+    };
+    const clear = () => { picks().forEach((c) => { c.checked = false; }); update(); };
+
+    // Shift-click ticks everything between the last box and this one.
+    let last: HTMLInputElement | null = null;
+    document.addEventListener('click', (e) => {
+      const c = (e.target as HTMLElement).closest?.<HTMLInputElement>('[data-cv-pick]');
+      if (!c) return;
+      if (e.shiftKey && last && last !== c) {
+        const list = shown();
+        const [a, b] = [list.indexOf(last), list.indexOf(c)].sort((x, y) => x - y);
+        if (a >= 0) list.slice(a, b + 1).forEach((x) => { x.checked = c.checked; });
+      }
+      last = c;
+      update();
+    });
+    all?.addEventListener('change', () => { shown().forEach((c) => { c.checked = all.checked; }); update(); });
+    document.addEventListener('cv:filter', update);
+    bar.querySelector('[data-sb-clear]')!.addEventListener('click', clear);
+
+    // Menus.
+    function closeMenus(except?: Element | null) {
+      bar!.querySelectorAll<HTMLElement>('[data-sb-drop]').forEach((d) => {
+        if (d === except) return;
+        d.querySelector<HTMLElement>('[data-sb-menu]')!.hidden = true;
+        d.querySelector('[data-sb-toggle]')!.setAttribute('aria-expanded', 'false');
+      });
+    }
+    bar.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-sb-toggle]');
+      if (t) {
+        const drop = t.closest('[data-sb-drop]')!;
+        const menu = drop.querySelector<HTMLElement>('[data-sb-menu]')!;
+        closeMenus(drop);
+        menu.hidden = !menu.hidden;
+        t.setAttribute('aria-expanded', String(!menu.hidden));
+        if (!menu.hidden) menu.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+        return;
+      }
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-sb-op]');
+      if (act) { closeMenus(); start(act); }
+    });
+    document.addEventListener('click', (e) => { if (!bar.contains(e.target as Node)) closeMenus(); });
+    document.addEventListener('keydown', (e) => {
+      const open = bar.querySelector<HTMLElement>('[data-sb-menu]:not([hidden])');
+      if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        const opts = [...open.querySelectorAll<HTMLElement>('button')];
+        const i = opts.indexOf(document.activeElement as HTMLElement);
+        opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus();
+      }
+      if (e.key !== 'Escape' || bar.hidden || document.querySelector('dialog[open], .cv-drawer.on')) return;
+      if (open) { closeMenus(); open.parentElement!.querySelector<HTMLElement>('[data-sb-toggle]')!.focus(); }
+      else clear();
+    });
+
+    const titleOf = (c: HTMLInputElement) => rowOf(c)?.querySelector('td.t a')?.textContent?.trim() ?? '';
+
+    function start(el: HTMLElement) {
+      const chosen = ticked();
+      if (!chosen.length) return;
+      if (el.dataset.custom) {
+        document.dispatchEvent(new CustomEvent('sb:custom', { detail: { op: el.dataset.sbOp, ids: chosen.map((c) => c.value) } }));
+        return;
+      }
+      const fill = (s = '') => s.replaceAll('{n}', papers(chosen.length)).replaceAll('{value}', el.dataset.label ?? '');
+      field('op').value = el.dataset.sbOp ?? '';
+      field('value').value = el.dataset.value ?? '';
+      ask!.querySelector('[data-sb-ask-title]')!.textContent = fill(el.dataset.askTitle);
+      ask!.querySelector('[data-sb-ask-body]')!.textContent = fill(el.dataset.askBody);
+      const go = ask!.querySelector<HTMLButtonElement>('[data-sb-ask-go]')!;
+      go.textContent = fill(el.dataset.askGo);
+      go.classList.toggle('sb-danger', !!el.dataset.askDanger);
+      // What is about to change, by name.
+      const names = chosen.slice(0, 4).map(titleOf);
+      if (chosen.length > 4) names.push(`and ${chosen.length - 4} more`);
+      ask!.querySelector('[data-sb-ask-list]')!.replaceChildren(...names.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+      form.querySelector('[data-sb-ids]')!.replaceChildren(
+        ...chosen.map((c) => Object.assign(document.createElement('input'), { type: 'hidden', name: 'ids', value: c.value })));
+      ask!.showModal();
+    }
+    ask.querySelector('[data-sb-ask-no]')!.addEventListener('click', () => ask.close());
+    ask.addEventListener('mousedown', (e) => { if (e.target === ask) ask.close(); });
+    form.addEventListener('submit', () => {
+      const go = form.querySelector<HTMLButtonElement>('[data-sb-ask-go]')!;
+      go.disabled = true; go.textContent = 'Working…';
+    });
+    // The browser may restore ticks after Back.
+    addEventListener('pageshow', update);
+    update();
+  }
+</script>
+
+<style is:global>
+  /* ---- tick boxes */
+  .cv-pick { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 14px; align-items: start; }
+  .cv-pick__box, .cv-pick-all input {
+    appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border-radius: 5px; cursor: pointer;
+    border: 1.5px solid color-mix(in srgb, var(--cv-ink) 28%, var(--cv-line)); background: var(--cv-bg) center / 12px no-repeat;
+    transition: background-color 0.12s, border-color 0.12s;
+  }
+  .cv-pick__box { margin-top: 3px; }
+  :is(.cv-pick__box, .cv-pick-all input):hover { border-color: var(--cv-accent); }
+  :is(.cv-pick__box, .cv-pick-all input):focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cv-tint); border-color: var(--cv-accent); }
+  :is(.cv-pick__box, .cv-pick-all input):is(:checked, :indeterminate) { border-color: var(--cv-a); background-color: var(--cv-a); }
+  :is(.cv-pick__box, .cv-pick-all input):checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 6.3 2.4 2.4 4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+  .cv-pick-all input:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E"); }
+  .cv-pick-all { display: inline-flex; vertical-align: bottom; align-items: center; gap: 14px; cursor: pointer; }
+  .cv-table tbody tr.is-picked, .cv-table tbody tr.is-picked:hover { background: var(--cv-tint); }
+
+  /* ---- the bar */
+  .sb {
+    position: fixed; left: 50%; bottom: 22px; z-index: 140; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 32px); padding: 7px 8px 7px 18px;
+    background: var(--cv-bg); border: 1px solid var(--cv-line); border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 18px 44px -10px rgba(15, 23, 42, 0.28);
+    animation: sb-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .sb[hidden] { display: none; }
+  @keyframes sb-in { from { opacity: 0; transform: translate(-50%, 14px); } }
+  @media (prefers-reduced-motion: reduce) { .sb { animation: none; } }
+  /* Room to scroll the last rows clear of the bar; unsaved statuses sit above it. */
+  body:has(.sb:not([hidden])) .cv-table { margin-bottom: 90px; }
+  body:has(.sb:not([hidden])) .st-bar { bottom: 92px; }
+  .sb__n { margin-right: 10px; font-size: 0.875rem; white-space: nowrap; }
+  .sb__n b { font-variant-numeric: tabular-nums; }
+  .sb__acts { display: flex; align-items: center; gap: 2px; }
+  .sb__drop { position: relative; display: inline-flex; }
+  .sb__btn {
+    display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 0; border-radius: 9px; background: none;
+    font-size: 0.875rem; font-weight: 600; white-space: nowrap; cursor: pointer;
+  }
+  .sb__btn .cv-ic { width: 16px; height: 16px; }
+  .sb__btn:hover, .sb__btn[aria-expanded='true'] { background: var(--cv-tint); color: var(--cv-accent); }
+  .sb__btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cv-tint); }
+  .sb__chev { width: 6px; height: 6px; margin: -3px 2px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); opacity: 0.6; }
+  .sb__x { margin-left: 4px; }
+
+  .sb__menu {
+    position: absolute; bottom: calc(100% + 14px); left: 0; min-width: 240px; max-height: min(360px, 60vh); overflow: auto; padding: 6px;
+    background: var(--cv-bg); border: 1px solid var(--cv-line); border-radius: 12px; box-shadow: 0 18px 44px -10px rgba(15, 23, 42, 0.28);
+  }
+  .sb__menu--end { left: auto; right: 0; }
+  .sb__menu[hidden] { display: none; }
+  .sb__h { margin: 0; padding: 10px 10px 4px; font-size: 0.75rem; font-weight: 600; opacity: 0.6; }
+  .sb__opt {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none;
+    text-align: left; font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer;
+  }
+  .sb__opt small { margin-left: auto; padding-left: 20px; font-size: 0.75rem; opacity: 0.6; font-variant-numeric: tabular-nums; }
+  .sb__opt .cv-ic { width: 16px; height: 16px; }
+  .sb__opt:hover, .sb__opt:focus-visible { outline: none; background: var(--cv-tint); }
+  .cv .sb__opt.is-danger { color: #a12a2a; }
+  .sb__opt.is-danger:hover, .sb__opt.is-danger:focus-visible { background: #fbeaea; }
+  :root[data-theme='dark'] .cv .sb__opt.is-danger { color: #f0a3a3; }
+  :root[data-theme='dark'] .sb__opt.is-danger:is(:hover, :focus-visible) { background: rgba(161, 42, 42, 0.25); }
+  .sb__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  :root[data-theme='dark'] .sb__dot { background: color-mix(in srgb, var(--c) 55%, #fff); }
+
+  /* ---- "are you sure" */
+  .sb-ask { width: min(460px, calc(100vw - 32px)); }
+  .sb-ask__body { margin: 0; font-size: 0.9375rem; line-height: 1.5; }
+  .sb-ask__list { display: grid; gap: 6px; margin: 0; padding: 12px 14px; list-style: none; border-radius: 10px; background: var(--cv-soft); font-size: 0.8125rem; line-height: 1.4; }
+  .sb-ask__list li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cv .cv-btn.sb-danger, .cv .cv-btn.sb-danger:hover { background: #a12a2a; border-color: #a12a2a; color: #fff; }
+
+  /* Phones: count and clear on top, the actions as one swipeable line. */
+  @media (max-width: 820px) {
+    .sb { left: 12px; right: 12px; bottom: 12px; transform: none; flex-wrap: wrap; max-width: none; padding: 6px 6px 6px 14px; animation-name: sb-in-sm; }
+    .sb__x { order: 1; margin-left: auto; }
+    .sb__acts { order: 2; flex: 1 1 100%; margin-left: -8px; flex-wrap: wrap; }
+    .sb__btn { padding: 9px 10px; }
+    .sb__drop { position: static; }
+    .sb__menu, .sb__menu--end { left: 0; right: 0; bottom: calc(100% + 8px); }
+    body:has(.sb:not([hidden])) .cv-table { margin-bottom: 150px; }
+    body:has(.sb:not([hidden])) .st-bar { bottom: 124px; }
+  }
+  @keyframes sb-in-sm { from { opacity: 0; transform: translateY(14px); } }
+</style>

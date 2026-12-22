@@ -5,7 +5,7 @@ import CalmBar from '../../../components/calm/CalmBar.astro';
 import CalmActions from '../../../components/calm/CalmActions.astro';
 import CalmStatus from '../../../components/calm/CalmStatus.astro';
 import CalmDock from '../../../components/calm/CalmDock.astro';
-import { icon, stageColor, drawerInfo } from '../../../lib/calm';
+import { icon, stageColor, drawerInfo, fmtDate } from '../../../lib/calm';
 import { scopeProjects } from '../../../lib/pipeline-scope';
 import { loadOverrides, applyOverrides, saveOverrides } from '../../../lib/conference-stats';
 import { stagesFor } from '../../../lib/lifecycle.mjs';
@@ -17,14 +17,6 @@ const isAdmin = person.role === 'admin';
 const SERIES = ['ACC', 'SCAI', 'TCT'] as const;
 const active = (Astro.url.searchParams.get('series') ?? '').toUpperCase();
 const activeSeries = SERIES.includes(active as any) ? active : null;
-
-// Numeric MM-DD-YYYY - keeps the date column narrow so title/status columns
-// have the room, instead of the long "September 2, 2024" form.
-const fmtDate = (d: string | null) => {
-  if (!d) return '-';
-  const dt = new Date(d);
-  return `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}-${dt.getFullYear()}`;
-};
 
 let flash: { tone: 'ok' | 'error'; text: string } | null = null;
 let newNameDraft = '';
@@ -89,8 +81,6 @@ if (!isAdmin) {
     .is('deleted_at', null)
     .order('stage_changed_at', { ascending: false });
   q = scopeProjects(q, person);
-  const { data } = await q;
-  mine = data ?? [];
   // Papers in Ongoing or at a journal that are also at a conference (conference-tracks.sql).
   let q2 = supabase
     .from('project_list')
@@ -102,7 +92,8 @@ if (!isAdmin) {
     .is('hidden_at', null)
     .is('deleted_at', null);
   q2 = scopeProjects(q2, person);
-  const { data: also, error: alsoErr } = await q2;
+  const [{ data }, { data: also, error: alsoErr }] = await Promise.all([q, q2]);
+  mine = data ?? [];
   if (!alsoErr) mine = [...mine, ...(also ?? []).map((r: any) => ({ ...r, alsoElsewhere: true }))];
 }
 const CONF_STAGE_LABEL: Record<string, string> = Object.fromEntries(stagesFor('conference').map((s: any) => [s.code, s.label]));
@@ -114,22 +105,22 @@ let waiting: any[] = [];
 let upcoming: any[] = [];
 let past: any[] = [];
 if (isAdmin) {
-  const [{ data: conferences }, { data: scorecard }] = await Promise.all([
+  const [{ data: conferences }, { data: scorecard }, { ready: ovReady, byId: overrides }, { data: wait, error: waitErr }] = await Promise.all([
     supabase.from('conferences').select('id,name,abstract_deadline').order('abstract_deadline', { ascending: false }),
     supabase.from('conference_scorecard').select('*'),
+    loadOverrides(),
+    // Accepted ideas kept for a conference later (add-help-and-learning.sql).
+    supabase
+      .from('project_list')
+      .select('id,ref,title,study_type,lead_name,awaiting_conference_at,created_at')
+      .eq('phase', 'idea')
+      .not('awaiting_conference_at', 'is', null)
+      .is('archived_at', null)
+      .is('deleted_at', null)
+      .order('awaiting_conference_at'),
   ]);
   const score = new Map((scorecard ?? []).map((s: any) => [s.name, s]));
-  const { ready: ovReady, byId: overrides } = await loadOverrides();
   overridesReady = ovReady;
-  // Accepted ideas kept for a conference later (add-help-and-learning.sql).
-  const { data: wait, error: waitErr } = await supabase
-    .from('project_list')
-    .select('id,ref,title,study_type,lead_name,awaiting_conference_at,created_at')
-    .eq('phase', 'idea')
-    .not('awaiting_conference_at', 'is', null)
-    .is('archived_at', null)
-    .is('deleted_at', null)
-    .order('awaiting_conference_at');
   if (waitErr) {
     const { data: wait2, error: waitErr2 } = await supabase
       .from('projects')
@@ -159,7 +150,7 @@ if (isAdmin) {
   {isAdmin ? (
     <>
       <CalmBar title="Conferences" count={rows.length} placeholder="Filter">
-        <button type="button" class="cv-btn cv-btn--pri" data-cf-new><Fragment set:html={icon('plus')} /> Add a conference</button>
+        <button type="button" class="cv-btn ap-open" data-cf-new><Fragment set:html={icon('plus')} /> Add a conference</button>
       </CalmBar>
       {flash && <p class:list={['cv-flash', flash.tone === 'error' && 'cv-flash--err']} role="status">{flash.text}</p>}
       <nav class="cv-filters" aria-label="Series">
